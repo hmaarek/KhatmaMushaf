@@ -14,6 +14,7 @@ import 'bookmarks_sheet.dart';
 import 'index_sheet.dart';
 import 'khatma_sheet.dart';
 import 'onboarding_screen.dart';
+import 'khatma_share_cards.dart';
 import 'search_sheet.dart';
 import 'settings_sheet.dart';
 import 'share_ayah_sheet.dart';
@@ -176,12 +177,20 @@ class _ReaderScreenState extends State<ReaderScreen> {
         _showIstiadhahBanner = false;
       });
     }
-    if (widget.controller.askKhatmaOnStartup) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      if (widget.controller.shouldShowRateAppDialog) {
+        widget.controller.markRatePromptCheckedThisSession();
+        await showRateAppDialog(context, controller: widget.controller);
         if (!mounted) return;
-        showStartupKhatmaPromptDialog(context, controller: widget.controller);
-      });
-    }
+      }
+      if (widget.controller.askKhatmaOnStartup) {
+        await showStartupKhatmaPromptDialog(
+          context,
+          controller: widget.controller,
+        );
+      }
+    });
   }
 
   @override

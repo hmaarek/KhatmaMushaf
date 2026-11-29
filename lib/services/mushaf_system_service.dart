@@ -34,6 +34,41 @@ class MushafSystemService {
   static const String helpYoutubeUrlUr =
       'https://youtube.com/shorts/4wVwTujVAmU';
 
+  /// Official store and landing page URLs for sharing and rating the app.
+  static const String landingPageUrl =
+      'https://alqalamsoftware.com/khatma-mushaf';
+  static const String appStoreUrl =
+      'https://apps.apple.com/app/id6834815058';
+  static const String appStoreWriteReviewUrl =
+      'https://apps.apple.com/app/id6834815058?action=write-review';
+  static const String googlePlayUrl =
+      'https://play.google.com/store/apps/details?id=com.alqalamsoftware.khatmamushaf';
+
+  /// Opens the platform store listing (App Store review page on iOS, Google Play on Android).
+  Future<bool> openStoreForRating() {
+    final url = Platform.isIOS ? appStoreWriteReviewUrl : googlePlayUrl;
+    return openExternalUrl(url);
+  }
+
+  /// Shares a localized invitation to download Khatma Mushaf with links to both stores.
+  Future<bool> shareAppLink() {
+    final message = tr(
+      '📖 تطبيق «مصحف الختمة» — مصحف المدينة النبوية ١٤٤١هـ وخط النستعليق بدون إنترنت، مع تتبع دقيق للختمة والحسنات، نطق الكلمات وتلاوة الآيات، وتمرير عمودي مريح لصلاة النافلة وقيام الليل (مجاني ١٠٠٪ وبدون إعلانات):\n'
+          '$landingPageUrl\n\n'
+          '• آيفون وآيباد (App Store):\n$appStoreUrl\n'
+          '• أندرويد (Google Play):\n$googlePlayUrl',
+      '📖 Khatma Mushaf — Authentic 1441H Madinah Mushaf & Indo-Pak script completely offline, with letter-accurate Khatma tracking, word pronunciation, reciters & smooth vertical scroll for Nafal prayers (100% free & zero ads):\n'
+          '$landingPageUrl\n\n'
+          '• iPhone & iPad (App Store):\n$appStoreUrl\n'
+          '• Android (Google Play):\n$googlePlayUrl',
+      '📖 «مصحف الختمة» — مستند مدینہ مصحف ١٤٤١ھ اور نستعلیق خط مکمل آف لائن، ختمِ قرآن کی درست پیش رفت، الفاظ کا تلفظ اور نفل نماز کے لیے آسان اسکرولنگ (١٠٠٪ مفت اور بغیر اشتہارات):\n'
+          '$landingPageUrl\n\n'
+          '• iPhone & iPad (App Store):\n$appStoreUrl\n'
+          '• Android (Google Play):\n$googlePlayUrl',
+    );
+    return shareText(message);
+  }
+
   /// Returns the tutorial YouTube URL matching [lang].
   static String helpYoutubeUrlForLanguage(AppLanguage lang) => switch (lang) {
     AppLanguage.arabic => helpYoutubeUrlAr,

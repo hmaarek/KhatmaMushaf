@@ -8,6 +8,7 @@ import '../state/mushaf_controller.dart';
 import '../theme/mushaf_theme.dart';
 import '../utils/arabic_utils.dart';
 import '../utils/mushaf_date_utils.dart';
+import 'khatma_share_cards.dart';
 
 /// Shows the app startup dialog asking the user whether to:
 /// 1. Continue the last active Khatma (if one is active),
@@ -874,6 +875,35 @@ class _KhatmaSheetState extends State<KhatmaSheet>
                 ],
               ),
               const SizedBox(height: 6),
+              // Share formatted Khatma Progress Card Image
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF17523F),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: () => showShareKhatmaProgressDialog(
+                  context,
+                  controller: widget.controller,
+                  khatma: khatma,
+                ),
+                icon: const Icon(Icons.ios_share_rounded, size: 18),
+                label: Text(
+                  tr(
+                    'مشاركة بطاقة التقدم كصورة',
+                    'Share Progress Report Image',
+                    'پیش رفت رپورٹ بطور تصویر شیئر کریں',
+                  ),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   foregroundColor: theme.ornamentPrimary,
@@ -1176,8 +1206,41 @@ class _KhatmaSheetState extends State<KhatmaSheet>
                   Expanded(
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: theme.ornamentPrimary,
+                        backgroundColor: const Color(0xFF17523F),
                         foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () => showKhatmaCertificateDialog(
+                        context,
+                        controller: widget.controller,
+                        khatma: khatma,
+                      ),
+                      icon: const Icon(
+                        Icons.workspace_premium_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        tr(
+                          'شهادة الختمة',
+                          'Certificate',
+                          'سندِ ختمہ',
+                        ),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: theme.ornamentPrimary,
+                        side: BorderSide(color: theme.ornamentPrimary),
                         padding: const EdgeInsets.symmetric(vertical: 10),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
@@ -1191,14 +1254,14 @@ class _KhatmaSheetState extends State<KhatmaSheet>
                       icon: const Icon(Icons.assessment_rounded, size: 18),
                       label: Text(
                         tr('عرض التقرير الكامل', 'View Full Report'),
-                        style: TextStyle(
-                          fontSize: 13,
+                        style: const TextStyle(
+                          fontSize: 12.5,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 4),
                   IconButton(
                     tooltip: 'التراجع عن آخر علامة وإعادة فتح الختمة',
                     icon: Icon(
@@ -1652,6 +1715,58 @@ class _KhatmaReportSheet extends StatelessWidget {
                       ),
 
                       const SizedBox(height: 18),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF17523F),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: () {
+                            if (khatma.isCompleted) {
+                              showKhatmaCertificateDialog(
+                                context,
+                                controller: controller,
+                                khatma: khatma,
+                              );
+                            } else {
+                              showShareKhatmaProgressDialog(
+                                context,
+                                controller: controller,
+                                khatma: khatma,
+                              );
+                            }
+                          },
+                          icon: Icon(
+                            khatma.isCompleted
+                                ? Icons.workspace_premium_rounded
+                                : Icons.ios_share_rounded,
+                            size: 20,
+                          ),
+                          label: Text(
+                            khatma.isCompleted
+                                ? tr(
+                                    'إصدار ومشاركة شهادة إتمام الختمة',
+                                    'Create & Share Completion Certificate',
+                                    'تکمیلِ ختمہ کی سند بنائیں اور شیئر کریں',
+                                  )
+                                : tr(
+                                    'مشاركة بطاقة التقدم كصورة',
+                                    'Share Progress Report Image',
+                                    'پیش رفت رپورٹ بطور تصویر شیئر کریں',
+                                  ),
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
                       Row(
                         children: [
                           Expanded(

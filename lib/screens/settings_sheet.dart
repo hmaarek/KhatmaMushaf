@@ -4,6 +4,7 @@ import '../l10n/l10n.dart';
 import '../services/quran_audio_service.dart';
 import '../state/mushaf_controller.dart';
 import '../theme/mushaf_theme.dart';
+import 'khatma_share_cards.dart';
 import 'onboarding_screen.dart';
 
 class SettingsSheet extends StatelessWidget {
@@ -1009,7 +1010,86 @@ class SettingsSheet extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 14),
-                          // Section 6: Video Help Button (YouTube)
+                          // Section 6: Share App & Rate App Buttons
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: theme.ornamentPrimary,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 13,
+                                      horizontal: 12,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  onPressed: () => controller.shareApp(),
+                                  icon: const Icon(
+                                    Icons.ios_share_rounded,
+                                    size: 19,
+                                  ),
+                                  label: Text(
+                                    tr(
+                                      'مشاركة التطبيق',
+                                      'Share This App',
+                                      'ایپ شیئر کریں',
+                                    ),
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: theme.ornamentPrimary,
+                                    backgroundColor: theme.ornamentPrimary
+                                        .withValues(alpha: 0.08),
+                                    side: BorderSide(
+                                      color: theme.ornamentPrimary,
+                                      width: 1.4,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 13,
+                                      horizontal: 12,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  onPressed: () => showRateAppDialog(
+                                    context,
+                                    controller: controller,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.star_rounded,
+                                    size: 20,
+                                    color: Color(0xFFD9A441),
+                                  ),
+                                  label: Text(
+                                    tr(
+                                      'تقييم التطبيق',
+                                      'Rate This App',
+                                      'ایپ کی درجہ بندی',
+                                    ),
+                                    style: TextStyle(
+                                      color: theme.glyphColor,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          // Section 7: Video Help Button (YouTube)
                           OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
                               foregroundColor: theme.ornamentPrimary,

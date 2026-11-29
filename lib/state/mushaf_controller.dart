@@ -177,6 +177,11 @@ class MushafController extends ChangeNotifier {
   static const String _prefShowPageBorder = 'mushaf_show_page_border';
   static const String _prefHasCompletedOnboarding =
       'mushaf_has_completed_onboarding';
+  static const String _prefAppLaunchCount = 'mushaf_app_launch_count';
+  static const String _prefRatePromptCompleted = 'mushaf_rate_prompt_completed';
+  static const String _prefRatePromptTargetCount =
+      'mushaf_rate_prompt_target_count';
+  static const String _prefCertificateUserName = 'mushaf_certificate_user_name';
 
   /// Selectable highlight colors for saved (bookmarked) ayahs.
   static const List<({Color color, String ar, String en})>
@@ -221,6 +226,11 @@ class MushafController extends ChangeNotifier {
   bool _boldQuranFont = false;
   bool _showPageBorder = false;
   bool _hasCompletedOnboarding = false;
+  int _appLaunchCount = 0;
+  bool _ratePromptCompleted = false;
+  int _ratePromptTargetCount = 10;
+  bool _hasCheckedRatePromptThisSession = false;
+  String _certificateUserName = '';
   DateTime? _lastSnapHapticAt;
 
   /// Registered by the reader screen while the continuous vertical-scroll
@@ -243,6 +253,14 @@ class MushafController extends ChangeNotifier {
   bool get boldQuranFont => _boldQuranFont;
   bool get showPageBorder => _showPageBorder;
   bool get hasCompletedOnboarding => _hasCompletedOnboarding;
+  String get certificateUserName => _certificateUserName;
+
+  /// True when the user has reached the target number of app launches (default 10)
+  /// and hasn't yet rated or permanently dismissed the rating dialog.
+  bool get shouldShowRateAppDialog =>
+      !_ratePromptCompleted &&
+      !_hasCheckedRatePromptThisSession &&
+      _appLaunchCount >= _ratePromptTargetCount;
 
   /// Always enabled (shown on Page 604 only when an active Khatma exists).
   bool get showLastPageKhatmaButton => true;
@@ -412,6 +430,11 @@ class MushafController extends ChangeNotifier {
     _showPageBorder = _prefs?.getBool(_prefShowPageBorder) ?? false;
     _hasCompletedOnboarding =
         _prefs?.getBool(_prefHasCompletedOnboarding) ?? false;
+    _ratePromptCompleted = _prefs?.getBool(_prefRatePromptCompleted) ?? false;
+    _ratePromptTargetCount = _prefs?.getInt(_prefRatePromptTargetCount) ?? 10;
+    _certificateUserName = _prefs?.getString(_prefCertificateUserName) ?? '';
+    _appLaunchCount = (_prefs?.getInt(_prefAppLaunchCount) ?? 0) + 1;
+    unawaited(_prefs?.setInt(_prefAppLaunchCount, _appLaunchCount));
     _pageController = PageController(initialPage: _currentPage - 1);
 
     unawaited(_applyWakelock(_keepScreenAwake));
@@ -510,6 +533,43 @@ class MushafController extends ChangeNotifier {
     return MushafSystemService.instance.openExternalUrl(
       MushafSystemService.helpYoutubeUrlForLanguage(language),
     );
+  }
+
+  /// Shares the app download links via the native OS Share Sheet.
+  Future<bool> shareApp() {
+    return MushafSystemService.instance.shareAppLink();
+  }
+
+  /// Marks the automatic rate prompt as checked for the current session.
+  void markRatePromptCheckedThisSession() {
+    _hasCheckedRatePromptThisSession = true;
+  }
+
+  /// Snoozes the "Rate this app" prompt for another 10 app uses.
+  void snoozeRateAppPrompt() {
+    _hasCheckedRatePromptThisSession = true;
+    _ratePromptTargetCount = _appLaunchCount + 10;
+    _prefs?.setInt(_prefRatePromptTargetCount, _ratePromptTargetCount);
+  }
+
+  /// Permanently dismisses the automatic "Rate this app" prompt.
+  void dismissRateAppPromptPermanently() {
+    _hasCheckedRatePromptThisSession = true;
+    _ratePromptCompleted = true;
+    _prefs?.setBool(_prefRatePromptCompleted, true);
+  }
+
+  /// Opens the App Store / Google Play rating page and marks the prompt completed.
+  Future<bool> rateAppNow() {
+    dismissRateAppPromptPermanently();
+    return MushafSystemService.instance.openStoreForRating();
+  }
+
+  /// Saves the user's preferred name for Khatma Completion Certificates.
+  void setCertificateUserName(String name) {
+    _certificateUserName = name.trim();
+    _prefs?.setString(_prefCertificateUserName, _certificateUserName);
+    notifyListeners();
   }
 
   void setAllowLandscape(bool value) {

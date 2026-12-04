@@ -255,42 +255,43 @@ class KhatmaService {
     final exactDuration = rawDiff.isNegative ? Duration.zero : rawDiff;
 
     final exactDays = exactDuration.inSeconds / 86400.0;
-    // Effective days for daily averages (minimum 1.0 day so same-day completions
-    // report 1-day averages cleanly without dividing by near-zero).
-    final effectiveDays = math.max(exactDays, 1.0);
 
     final startDay = DateTime(start.year, start.month, start.day);
     final endDay = DateTime(end.year, end.month, end.day);
     final calendarDays = math.max(endDay.difference(startDay).inDays + 1, 1);
+
+    // Use calendarDays so the daily Juz rate stays steady throughout the day
+    // and matches the day count shown on the Khatma card and certificate.
+    final double rateDays = calendarDays.toDouble();
 
     final totalAyahsReached = khatma.isCompleted
         ? 6236
         : (khatma.currentMark?.ayahGlobalId ?? 0);
     final totalPagesReached = khatma.isCompleted
         ? 604
-        : (khatma.currentMark?.pageNumber ?? 1);
-    final totalJuzReached = khatma.isCompleted
-        ? 30
-        : (khatma.currentMark?.juzNumber ?? 1);
+        : (khatma.currentMark?.pageNumber ?? 0);
 
-    final avgAyahs = totalAyahsReached / effectiveDays;
-    final avgPages = totalPagesReached / effectiveDays;
-    final avgJuz = totalJuzReached / effectiveDays;
-
-    final int totalQuranLetters = DatabaseService.instance.totalQuranLetters;
     final int lettersRead = DatabaseService.instance
         .getCumulativeLettersUpToAyah(totalAyahsReached);
     final int estimatedHasanat = lettersRead * 10;
-    final double avgLettersPerDay = lettersRead / effectiveDays;
+
+    // Exact fractional Juz read (0.0 .. 30.0) derived from letter-accurate progressRatio
+    final double fractionalJuzRead = khatma.isCompleted
+        ? 30.0
+        : (khatma.progressRatio * 30.0);
+
+    final avgAyahs = totalAyahsReached / rateDays;
+    final avgPages = totalPagesReached / rateDays;
+    final avgJuz = fractionalJuzRead / rateDays;
 
     int? estimatedRemainingDays;
     DateTime? estimatedCompletionDate;
     if (khatma.isCompleted) {
       estimatedRemainingDays = 0;
       estimatedCompletionDate = end;
-    } else if (lettersRead > 0 && avgLettersPerDay > 0) {
-      final remainingLetters = math.max(totalQuranLetters - lettersRead, 0);
-      estimatedRemainingDays = (remainingLetters / avgLettersPerDay).ceil();
+    } else if (avgJuz > 0.0) {
+      final remainingJuz = math.max(30.0 - fractionalJuzRead, 0.0);
+      estimatedRemainingDays = (remainingJuz / avgJuz).ceil();
       estimatedCompletionDate = DateTime(
         now.year,
         now.month,

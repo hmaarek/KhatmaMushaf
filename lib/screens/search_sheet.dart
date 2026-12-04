@@ -48,6 +48,28 @@ class _SearchSheetState extends State<SearchSheet> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    final saved = widget.controller.lastSearchQuery;
+    if (saved.isNotEmpty) {
+      _searchController.text = saved;
+      _searchController.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: saved.length,
+      );
+      _query = saved;
+      _isSearching = true;
+      widget.controller.smartSearchAyahs(saved).then((res) {
+        if (!mounted || _query != saved) return;
+        setState(() {
+          _response = res;
+          _isSearching = false;
+        });
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _debounce?.cancel();
     _searchController.dispose();
@@ -60,6 +82,7 @@ class _SearchSheetState extends State<SearchSheet> {
     });
     _debounce?.cancel();
     if (value.trim().isEmpty) {
+      widget.controller.setLastSearchQuery('');
       setState(() {
         _response = null;
         _selectedFilter = null;
@@ -67,6 +90,7 @@ class _SearchSheetState extends State<SearchSheet> {
       });
       return;
     }
+    widget.controller.setLastSearchQuery(value);
     setState(() {
       _isSearching = true;
     });

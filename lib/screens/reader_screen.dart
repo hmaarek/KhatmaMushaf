@@ -491,7 +491,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   );
                 },
                 icon: Icon(
-                  Icons.tune_rounded,
+                  Icons.settings_rounded,
                   size: 18,
                   color: theme.ornamentPrimary,
                 ),
@@ -920,7 +920,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                         controller: widget.controller,
                         verseKey: '$surahId:$ayahNum',
                         initialWord: activeWord,
-                        initialTabIndex: activeWord != null ? 0 : 1,
+                        initialTabIndex: activeWord != null ? 0 : 3,
                       );
                     },
                     icon: const Icon(Icons.menu_book_rounded, size: 17),
@@ -1707,7 +1707,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                 tappedWord != null &&
                                     !tappedWord.isStandaloneVerseMarker
                                 ? 0
-                                : 1,
+                                : 3,
                           );
                         },
                         icon: const Icon(Icons.menu_book_rounded, size: 20),
@@ -1719,6 +1719,115 @@ class _ReaderScreenState extends State<ReaderScreen> {
                           textAlign: TextAlign.center,
                           style: const TextStyle(fontWeight: FontWeight.w800),
                         ),
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Quick Direct Buttons: Word I'rab (إعراب) + Tajweed Rules (التجويد)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: theme.glyphColor,
+                                backgroundColor: theme.ornamentFill,
+                                side: BorderSide(
+                                  color: theme.ornamentPrimary,
+                                  width: 1.3,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 11,
+                                  horizontal: 8,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              onPressed: () {
+                                Navigator.of(sheetCtx).pop();
+                                showAyahExplanationSheet(
+                                  context,
+                                  controller: widget.controller,
+                                  verseKey: ayah.verseKey,
+                                  initialWord: tappedWord,
+                                  initialTabIndex: 1,
+                                );
+                              },
+                              icon: Icon(
+                                Icons.account_tree_rounded,
+                                size: 18,
+                                color: theme.ornamentPrimary,
+                              ),
+                              label: Text(
+                                tappedWord != null &&
+                                        !tappedWord.isStandaloneVerseMarker
+                                    ? tr(
+                                        'إعراب الكلمة',
+                                        "Word I'rab",
+                                        'لفظ کا اعراب',
+                                      )
+                                    : tr(
+                                        'إعراب الآية',
+                                        "Ayah I'rab",
+                                        'آیت کا اعراب',
+                                      ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: theme.glyphColor,
+                                backgroundColor: theme.ornamentFill,
+                                side: BorderSide(
+                                  color: theme.ornamentPrimary,
+                                  width: 1.3,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 11,
+                                  horizontal: 8,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              onPressed: () {
+                                Navigator.of(sheetCtx).pop();
+                                showAyahExplanationSheet(
+                                  context,
+                                  controller: widget.controller,
+                                  verseKey: ayah.verseKey,
+                                  initialWord: tappedWord,
+                                  initialTabIndex: 2,
+                                );
+                              },
+                              icon: Icon(
+                                Icons.palette_rounded,
+                                size: 18,
+                                color: theme.ornamentPrimary,
+                              ),
+                              label: Text(
+                                tr(
+                                  'أحكام التجويد',
+                                  'Tajweed Rules',
+                                  'احکامِ تجوید',
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 10),
 

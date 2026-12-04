@@ -1,14 +1,16 @@
 import AVFoundation
 import Flutter
+import PhotosUI
 import UIKit
 import UserNotifications
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
   private var audioChannel: FlutterMethodChannel?
   private var systemChannel: FlutterMethodChannel?
   private var videoGenerationCancelled: Bool = false
   private weak var activeVideoExporter: AVAssetExportSession?
+  private var pendingImagePickerResult: FlutterResult?
   private var audioPlayer: AVAudioPlayer?
   private lazy var speechSynthesizer: AVSpeechSynthesizer = {
     let synth = AVSpeechSynthesizer()
@@ -234,6 +236,11 @@ import UserNotifications
       self.videoGenerationCancelled = true
       self.activeVideoExporter?.cancelExport()
       result(true)
+
+    case "pickBackgroundImage":
+      DispatchQueue.main.async { [weak self] in
+        self?.presentBackgroundImagePicker(result: result)
+      }
 
     default:
       result(FlutterMethodNotImplemented)
@@ -585,6 +592,89 @@ import UserNotifications
     }
   }
 
+  private func presentBackgroundImagePicker(result: @escaping FlutterResult) {
+    guard let presenter = topViewController() else {
+      result(nil)
+      return
+    }
+    if let prev = pendingImagePickerResult {
+      prev(nil)
+    }
+    pendingImagePickerResult = result
+
+    if #available(iOS 14.0, *) {
+      var config = PHPickerConfiguration()
+      config.selectionLimit = 1
+      config.filter = .images
+      let picker = PHPickerViewController(configuration: config)
+      picker.delegate = self
+      presenter.present(picker, animated: true, completion: nil)
+    } else {
+      let picker = UIImagePickerController()
+      picker.sourceType = .photoLibrary
+      picker.delegate = self
+      presenter.present(picker, animated: true, completion: nil)
+    }
+  }
+
+  private func savePickedUIImageToTemp(_ image: UIImage) -> String? {
+    let maxDim: CGFloat = 1600.0
+    let origSize = image.size
+    let scale = min(1.0, maxDim / max(origSize.width, origSize.height, 1.0))
+    let targetSize = CGSize(
+      width: max(1.0, floor(origSize.width * scale)),
+      height: max(1.0, floor(origSize.height * scale))
+    )
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1.0
+    format.opaque = true
+    let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+    let normalized = renderer.image { _ in
+      image.draw(in: CGRect(origin: .zero, size: targetSize))
+    }
+    guard let jpegData = normalized.jpegData(compressionQuality: 0.88) else {
+      return nil
+    }
+    let tmpDir = FileManager.default.temporaryDirectory
+    let fileUrl = tmpDir.appendingPathComponent("picked_share_bg_\(Int(Date().timeIntervalSince1970 * 1000)).jpg")
+    do {
+      try jpegData.write(to: fileUrl, options: .atomic)
+      return fileUrl.path
+    } catch {
+      return nil
+    }
+  }
+
+  func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+    picker.dismiss(animated: true) { [weak self] in
+      let cb = self?.pendingImagePickerResult
+      self?.pendingImagePickerResult = nil
+      cb?(nil)
+    }
+  }
+
+  func imagePickerController(
+    _ picker: UIImagePickerController,
+    didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+  ) {
+    let picked = info[.originalImage] as? UIImage
+    picker.dismiss(animated: true) { [weak self] in
+      guard let self = self else { return }
+      let cb = self.pendingImagePickerResult
+      self.pendingImagePickerResult = nil
+      guard let img = picked else {
+        cb?(nil)
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let savedPath = self.savePickedUIImageToTemp(img)
+        DispatchQueue.main.async {
+          cb?(savedPath)
+        }
+      }
+    }
+  }
+
   private func handleAudioMethodCall(call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "playFile":
@@ -666,6 +756,32 @@ import UserNotifications
         "onPlaybackCompleted",
         arguments: ["playbackId": finishedId, "success": true]
       )
+    }
+  }
+}
+
+@available(iOS 14.0, *)
+extension AppDelegate: PHPickerViewControllerDelegate {
+  func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    picker.dismiss(animated: true) { [weak self] in
+      guard let self = self else { return }
+      let cb = self.pendingImagePickerResult
+      self.pendingImagePickerResult = nil
+      guard let provider = results.first?.itemProvider,
+            provider.canLoadObject(ofClass: UIImage.self) else {
+        cb?(nil)
+        return
+      }
+      provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
+        guard let self = self, let img = object as? UIImage else {
+          DispatchQueue.main.async { cb?(nil) }
+          return
+        }
+        let savedPath = self.savePickedUIImageToTemp(img)
+        DispatchQueue.main.async {
+          cb?(savedPath)
+        }
+      }
     }
   }
 }

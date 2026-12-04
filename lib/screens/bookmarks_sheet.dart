@@ -204,20 +204,33 @@ class _BookmarksSheetState extends State<BookmarksSheet>
               highlightVerseKey: item.verseKey,
             );
           },
-          leading: Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: theme.bookmarkRibbon.withValues(alpha: 0.14),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              item.isPageBookmark
-                  ? Icons.bookmark_rounded
-                  : Icons.auto_awesome_rounded,
-              color: theme.bookmarkRibbon,
-              size: 20,
-            ),
+          leading: Builder(
+            builder: (_) {
+              final badgeColor = item.isPageBookmark
+                  ? theme.bookmarkRibbon
+                  : (item.highlightColorValue != null
+                        ? Color(item.highlightColorValue!)
+                        : widget.controller.savedAyahHighlightColor);
+              return Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.16),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: badgeColor.withValues(alpha: 0.55),
+                    width: 1.2,
+                  ),
+                ),
+                child: Icon(
+                  item.isPageBookmark
+                      ? Icons.bookmark_rounded
+                      : Icons.auto_awesome_rounded,
+                  color: badgeColor,
+                  size: 20,
+                ),
+              );
+            },
           ),
           title: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,

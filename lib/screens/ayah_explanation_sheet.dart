@@ -3,10 +3,13 @@ import 'package:flutter/services.dart';
 
 import '../l10n/l10n.dart';
 import '../models/mushaf_models.dart';
+import '../services/irab_service.dart';
 import '../services/tafsir_service.dart';
+import '../services/tajweed_service.dart';
 import '../state/mushaf_controller.dart';
 import '../theme/mushaf_theme.dart';
 import '../utils/arabic_utils.dart';
+import '../widgets/tajweed_legend_sheet.dart';
 
 Future<void> showAyahExplanationSheet(
   BuildContext context, {
@@ -61,20 +64,61 @@ class _AyahExplanationSheetState extends State<AyahExplanationSheet> {
   double _tafsirFontSize = 16.5;
 
   Future<AyahWordMeaningsResult>? _wordMeaningsFuture;
+  Future<List<WordIrabItem>>? _irabFuture;
+  Future<AyahTajweedData?>? _tajweedFuture;
   Future<TafsirTextResult>? _summaryFuture;
   Future<TafsirTextResult>? _detailedFuture;
+
+  final Map<int, LineWord> _lineWordsByNo = <int, LineWord>{};
+
+  int? get _selectedWordNo {
+    final loc = _selectedWordLocation;
+    if (loc == null || loc.isEmpty) return null;
+    final parts = loc.split(':');
+    if (parts.length < 3) return null;
+    return int.tryParse(parts[2]);
+  }
+
+  void _selectWordNo(int wordNo) {
+    setState(() {
+      _selectedWordLocation = '${widget.ayah.verseKey}:$wordNo';
+    });
+  }
+
+  void _pronounceWordNo(int wordNo) {
+    final lw = _lineWordsByNo[wordNo];
+    if (lw != null) {
+      widget.controller.pronounceWord(lw);
+    } else if (widget.initialWord != null &&
+        widget.initialWord!.wordNumberInAyah == wordNo) {
+      widget.controller.pronounceWord(widget.initialWord!);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
-    _selectedTabIndex = widget.initialTabIndex.clamp(0, 2);
-    _selectedWordLocation = widget.initialWord?.location;
+    _selectedTabIndex = widget.initialTabIndex.clamp(0, 4);
+    if (widget.initialWord != null &&
+        !widget.initialWord!.isStandaloneVerseMarker) {
+      _selectedWordLocation = widget.initialWord!.location;
+      _lineWordsByNo[widget.initialWord!.wordNumberInAyah] =
+          widget.initialWord!;
+    }
     _loadAll();
   }
 
   void _loadAll() {
     final vk = widget.ayah.verseKey;
-    _wordMeaningsFuture = TafsirService.instance.getWordMeaningsForAyah(vk);
+    _wordMeaningsFuture = TafsirService.instance.getWordMeaningsForAyah(vk)
+      ..then((res) {
+        if (!mounted) return;
+        for (final w in res.words) {
+          _lineWordsByNo[w.word.wordNumberInAyah] = w.word;
+        }
+      });
+    _irabFuture = IrabService.instance.getIrabForVerse(vk);
+    _tajweedFuture = TajweedService.instance.getTajweedForVerse(vk);
     _summaryFuture = TafsirService.instance.getSummaryTafsir(vk, _summarySource);
     _detailedFuture =
         TafsirService.instance.getDetailedTafsir(vk, _detailedSource);
@@ -84,6 +128,7 @@ class _AyahExplanationSheetState extends State<AyahExplanationSheet> {
   void _syncLanguage() {
     if (_lang == L10n.language) return;
     _lang = L10n.language;
+    IrabService.instance.clearCache();
     _summarySource = SummaryTafsirSource.forLanguage().first;
     _detailedSource = DetailedTafsirSource.forLanguage().first;
     _loadAll();
@@ -284,7 +329,7 @@ class _AyahExplanationSheetState extends State<AyahExplanationSheet> {
                   ),
                   const SizedBox(height: 12),
 
-                  // 3-Tab Segmented Selector
+                  // 5-Tab Horizontally Scrollable Selector
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Container(
@@ -294,27 +339,58 @@ class _AyahExplanationSheetState extends State<AyahExplanationSheet> {
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: theme.pageInnerBorder),
                       ),
-                      child: Row(
-                        children: [
-                          _buildTabButton(
-                            index: 0,
-                            label: tr(tr('معاني الكلمات', 'Word Meanings'), 'Word meanings'),
-                            icon: Icons.translate_rounded,
-                            theme: theme,
-                          ),
-                          _buildTabButton(
-                            index: 1,
-                            label: tr(tr('المعنى الإجمالي', 'Summary'), 'Summary meaning'),
-                            icon: Icons.short_text_rounded,
-                            theme: theme,
-                          ),
-                          _buildTabButton(
-                            index: 2,
-                            label: tr(tr('التفسير التفصيلي', 'Detailed Tafsir'), 'Detailed tafsir'),
-                            icon: Icons.library_books_rounded,
-                            theme: theme,
-                          ),
-                        ],
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _buildTabButton(
+                              index: 0,
+                              label: tr(
+                                'معاني الكلمات',
+                                'Words',
+                                'معانی الفاظ',
+                              ),
+                              icon: Icons.translate_rounded,
+                              theme: theme,
+                            ),
+                            const SizedBox(width: 4),
+                            _buildTabButton(
+                              index: 1,
+                              label: tr('الإعراب', "I'rab", 'اعراب'),
+                              icon: Icons.account_tree_rounded,
+                              theme: theme,
+                            ),
+                            const SizedBox(width: 4),
+                            _buildTabButton(
+                              index: 2,
+                              label: tr('التجويد', 'Tajweed', 'تجوید'),
+                              icon: Icons.palette_rounded,
+                              theme: theme,
+                            ),
+                            const SizedBox(width: 4),
+                            _buildTabButton(
+                              index: 3,
+                              label: tr(
+                                'المعنى الإجمالي',
+                                'Summary',
+                                'مختصر تفسیر',
+                              ),
+                              icon: Icons.short_text_rounded,
+                              theme: theme,
+                            ),
+                            const SizedBox(width: 4),
+                            _buildTabButton(
+                              index: 4,
+                              label: tr(
+                                'التفسير التفصيلي',
+                                'Detailed Tafsir',
+                                'تفصیلی تفسیر',
+                              ),
+                              icon: Icons.library_books_rounded,
+                              theme: theme,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -330,6 +406,8 @@ class _AyahExplanationSheetState extends State<AyahExplanationSheet> {
                       index: _selectedTabIndex,
                       children: [
                         _buildWordMeaningsTab(theme),
+                        _buildIrabTab(theme),
+                        _buildTajweedTab(theme),
                         _buildSummaryTafsirTab(theme),
                         _buildDetailedTafsirTab(theme),
                       ],
@@ -351,37 +429,1069 @@ class _AyahExplanationSheetState extends State<AyahExplanationSheet> {
     required MushafThemeData theme,
   }) {
     final isSelected = _selectedTabIndex == index;
-    return Expanded(
+    return InkWell(
+      borderRadius: BorderRadius.circular(9),
+      onTap: () => setState(() => _selectedTabIndex = index),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 11),
+        decoration: BoxDecoration(
+          color: isSelected ? theme.ornamentPrimary : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 15,
+              color: isSelected ? Colors.white : theme.secondaryTextColor,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              maxLines: 1,
+              style: TextStyle(
+                color: isSelected ? Colors.white : theme.glyphColor,
+                fontSize: 12.5,
+                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // -------------------- TAB 1: WORD I'RAB (الإعراب) --------------------
+
+  Widget _buildIrabTab(MushafThemeData theme) {
+    return FutureBuilder<List<WordIrabItem>>(
+      future: _irabFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return _buildLoadingView(
+            theme,
+            tr(
+              'جاري تحميل إعراب الآية...',
+              "Loading word-by-word I'rab...",
+              'آیت کا اعراب لوڈ ہو رہا ہے...',
+            ),
+          );
+        }
+        final items = snapshot.data;
+        if (items == null || items.isEmpty) {
+          return _buildErrorView(
+            theme,
+            tr(
+              'لا تتوفر بيانات إعراب لهذه الآية حالياً.',
+              "I'rab data is not available for this ayah.",
+              'اس آیت کے اعراب دستیاب نہیں ہیں۔',
+            ),
+            onRetry: () => setState(() {
+              _irabFuture = IrabService.instance.getIrabForVerse(
+                widget.ayah.verseKey,
+              );
+            }),
+          );
+        }
+
+        final selectedNo = _selectedWordNo;
+        final selectedItem =
+            (selectedNo != null
+                ? items.where((w) => w.wordNo == selectedNo).firstOrNull
+                : null) ??
+            items.first;
+
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          children: [
+            Text(
+              tr(
+                'المس أي كلمة لعرض إعرابها التفصيلي وتحليلها الصرفي:',
+                "Tap any word to inspect its detailed Arabic I'rab and morphology:",
+                'تفصیلی اعراب اور صرفی تجزیے کے لیے کسی بھی لفظ پر ٹیپ کریں:',
+              ),
+              style: TextStyle(
+                color: theme.secondaryTextColor,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            // Word selector chips
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: items.map((item) {
+                final isSelected = item.wordNo == selectedItem.wordNo;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => _selectWordNo(item.wordNo),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? theme.ornamentPrimary
+                          : theme.ornamentFill,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isSelected
+                            ? theme.ornamentPrimary
+                            : theme.pageInnerBorder,
+                        width: isSelected ? 1.5 : 1.0,
+                      ),
+                    ),
+                    child: Text(
+                      item.wordText,
+                      textDirection: TextDirection.rtl,
+                      style: TextStyle(
+                        fontFamily: 'UthmanicHafs',
+                        color: isSelected ? Colors.white : theme.glyphColor,
+                        fontSize: 17.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(growable: false),
+            ),
+            const SizedBox(height: 14),
+
+            // Selected Word I'rab Hero Card
+            _buildSelectedIrabHeroCard(selectedItem, theme),
+            const SizedBox(height: 16),
+
+            // Full Ayah Word-by-Word I'rab List
+            Row(
+              children: [
+                Icon(
+                  Icons.format_list_bulleted_rounded,
+                  size: 18,
+                  color: theme.ornamentPrimary,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  tr(
+                    'إعراب جميع كلمات الآية (${L10n.n(items.length)}):',
+                    "All words I'rab (${L10n.n(items.length)}):",
+                    'پوری آیت کے الفاظ کا اعراب (${L10n.n(items.length)}):',
+                  ),
+                  style: TextStyle(
+                    color: theme.glyphColor,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ...items.map(
+              (item) => _buildIrabRowCard(
+                item,
+                isSelected: item.wordNo == selectedItem.wordNo,
+                theme: theme,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildSelectedIrabHeroCard(WordIrabItem item, MushafThemeData theme) {
+    final hasWordAudio = _lineWordsByNo.containsKey(item.wordNo);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: theme.ornamentPrimary.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: theme.ornamentPrimary, width: 1.6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.pageBackground,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: theme.ornamentPrimary),
+                ),
+                child: Text(
+                  item.wordText,
+                  textDirection: TextDirection.rtl,
+                  style: TextStyle(
+                    fontFamily: 'UthmanicHafs',
+                    color: theme.glyphColor,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr(
+                        'الكلمة رقم ${L10n.n(item.wordNo)} في الآية',
+                        'Word ${L10n.n(item.wordNo)} in the ayah',
+                        'آیت میں لفظ نمبر ${L10n.n(item.wordNo)}',
+                      ),
+                      style: TextStyle(
+                        color: theme.ornamentPrimary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (item.root.isNotEmpty)
+                      Text(
+                        tr(
+                          'الجذر: (${item.formattedRoot})',
+                          'Root: (${item.formattedRoot})',
+                          'مادہ: (${item.formattedRoot})',
+                        ),
+                        style: TextStyle(
+                          color: theme.secondaryTextColor,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    if (item.lemma.isNotEmpty)
+                      Text(
+                        tr(
+                          'الأصل: ${item.lemma}',
+                          'Lemma: ${item.lemma}',
+                          'اصل: ${item.lemma}',
+                        ),
+                        style: TextStyle(
+                          color: theme.secondaryTextColor,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (hasWordAudio)
+                IconButton(
+                  tooltip: tr('نطق الكلمة', 'Pronounce word', 'لفظ کا تلفظ'),
+                  onPressed: () => _pronounceWordNo(item.wordNo),
+                  icon: Icon(
+                    Icons.volume_up_rounded,
+                    color: theme.ornamentPrimary,
+                  ),
+                ),
+              IconButton(
+                tooltip: tr('نسخ الإعراب', "Copy I'rab", 'اعراب کاپی کریں'),
+                onPressed: () async {
+                  final copyText =
+                      '﴿ ${item.wordText} ﴾ [${widget.ayah.verseKey}]\n'
+                      '${item.irabArabic}'
+                      '${item.localizedGrammarSummary.isNotEmpty && !L10n.isAr ? "\n\n${item.localizedGrammarSummary}" : ""}';
+                  await Clipboard.setData(ClipboardData(text: copyText));
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(
+                        duration: const Duration(milliseconds: 1400),
+                        behavior: SnackBarBehavior.floating,
+                        backgroundColor: theme.hudSurface,
+                        content: Directionality(
+                          textDirection: L10n.dir,
+                          child: Text(
+                            tr(
+                              'تم نسخ إعراب الكلمة',
+                              "Word I'rab copied",
+                              'لفظ کا اعراب کاپی ہو گیا',
+                            ),
+                            style: TextStyle(color: theme.hudText),
+                          ),
+                        ),
+                      ),
+                    );
+                },
+                icon: Icon(
+                  Icons.copy_rounded,
+                  size: 19,
+                  color: theme.ornamentPrimary,
+                ),
+              ),
+            ],
+          ),
+
+          // Authoritative Arabic I'rab
+          if (item.irabArabic.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: theme.pageBackground,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: theme.pageInnerBorder.withValues(alpha: 0.7),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.auto_stories_rounded,
+                        size: 15,
+                        color: theme.ornamentPrimary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        tr(
+                          'الإعراب (مركز تفسير للدراسات القرآنية)',
+                          "Classical Arabic I'rab (Markaz Tafseer)",
+                          'اعراب القرآن (مرکز تفسیر)',
+                        ),
+                        style: TextStyle(
+                          color: theme.ornamentPrimary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  SelectableText(
+                    item.irabArabic,
+                    textDirection: TextDirection.rtl,
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      color: theme.glyphColor,
+                      fontSize: 15.5,
+                      height: 1.75,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          // QAC Morpheme Breakdown Chips
+          if (item.segments.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              tr(
+                'التحليل الصرفي والنحوي للأجزاء:',
+                'Morphological & Grammatical Breakdown:',
+                'صرفی اور نحوی تجزیہ:',
+              ),
+              style: TextStyle(
+                color: theme.ornamentPrimary,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: item.segments.map((seg) {
+                final badgeColor = seg.isPrefix
+                    ? (theme.isDark
+                          ? const Color(0xFF60A5FA)
+                          : const Color(0xFF1565C0))
+                    : seg.isSuffix
+                    ? (theme.isDark
+                          ? const Color(0xFFC084FC)
+                          : const Color(0xFF7B1FA2))
+                    : (theme.isDark
+                          ? const Color(0xFF4ADE80)
+                          : const Color(0xFF1B8A4B));
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.pageBackground,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: badgeColor.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            seg.formArabic,
+                            textDirection: TextDirection.rtl,
+                            style: TextStyle(
+                              fontFamily: 'UthmanicHafs',
+                              color: badgeColor,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            seg.posLabel,
+                            style: TextStyle(
+                              color: theme.glyphColor,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (seg.grammaticalTags.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          seg.grammaticalTags.join(' • '),
+                          style: TextStyle(
+                            color: theme.secondaryTextColor,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              }).toList(growable: false),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildIrabRowCard(
+    WordIrabItem item, {
+    required bool isSelected,
+    required MushafThemeData theme,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
       child: InkWell(
-        borderRadius: BorderRadius.circular(9),
-        onTap: () => setState(() => _selectedTabIndex = index),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _selectWordNo(item.wordNo),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: isSelected ? theme.ornamentPrimary : Colors.transparent,
-            borderRadius: BorderRadius.circular(9),
+            color: isSelected
+                ? theme.ornamentPrimary.withValues(alpha: 0.11)
+                : theme.ornamentFill,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isSelected ? theme.ornamentPrimary : theme.pageInnerBorder,
+              width: isSelected ? 1.5 : 1.0,
+            ),
           ),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                icon,
-                size: 15,
-                color: isSelected ? Colors.white : theme.secondaryTextColor,
-              ),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: isSelected ? Colors.white : theme.glyphColor,
-                    fontSize: 12.5,
-                    fontWeight:
-                        isSelected ? FontWeight.w800 : FontWeight.w600,
+              Container(
+                constraints: const BoxConstraints(minWidth: 74),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: theme.pageBackground,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: isSelected
+                        ? theme.ornamentPrimary
+                        : theme.pageInnerBorder,
                   ),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      item.wordText,
+                      textDirection: TextDirection.rtl,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: 'UthmanicHafs',
+                        color: theme.glyphColor,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (item.root.isNotEmpty)
+                      Text(
+                        item.formattedRoot,
+                        style: TextStyle(
+                          color: theme.ornamentPrimary,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (item.irabArabic.isNotEmpty)
+                      Text(
+                        item.irabArabic,
+                        textDirection: TextDirection.rtl,
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          color: theme.glyphColor,
+                          fontSize: 13.5,
+                          height: 1.6,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    if (!L10n.isAr && item.segments.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        item.segments
+                            .map(
+                              (s) => s.grammaticalTags.isEmpty
+                                  ? s.posLabel
+                                  : '${s.posLabel} (${s.grammaticalTags.join(', ')})',
+                            )
+                            .join(' + '),
+                        style: TextStyle(
+                          color: theme.secondaryTextColor,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // -------------------- TAB 2: TAJWEED RULES (أحكام التجويد) --------------------
+
+  Widget _buildTajweedTab(MushafThemeData theme) {
+    return FutureBuilder<AyahTajweedData?>(
+      future: _tajweedFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return _buildLoadingView(
+            theme,
+            tr(
+              'جاري تحليل أحكام التجويد للآية...',
+              'Analyzing Tajweed rules for this ayah...',
+              'آیت کے احکامِ تجوید لوڈ ہو رہے ہیں...',
+            ),
+          );
+        }
+        final data = snapshot.data;
+        if (data == null || data.wordSegmentsByNo.isEmpty) {
+          return _buildErrorView(
+            theme,
+            tr(
+              'لا تتوفر بيانات تجويد لهذه الآية حالياً.',
+              'Tajweed data is not available for this ayah.',
+              'اس آیت کے احکامِ تجوید دستیاب نہیں ہیں۔',
+            ),
+            onRetry: () => setState(() {
+              _tajweedFuture = TajweedService.instance.getTajweedForVerse(
+                widget.ayah.verseKey,
+              );
+            }),
+          );
+        }
+
+        final wordNumbers = data.wordSegmentsByNo.keys.toList()..sort();
+        final selectedNo =
+            (_selectedWordNo != null &&
+                data.wordSegmentsByNo.containsKey(_selectedWordNo))
+            ? _selectedWordNo!
+            : wordNumbers.first;
+        final selectedWordSegments = data.wordSegmentsByNo[selectedNo] ?? const [];
+        final selectedOccurrences = data.occurrencesForWord(selectedNo);
+
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          children: [
+            // Full Ayah Color-Coded Preview Card
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: theme.ornamentFill,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: theme.ornamentPrimary.withValues(alpha: 0.45),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.palette_rounded,
+                            size: 16,
+                            color: theme.ornamentPrimary,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            tr(
+                              'الآية بألوان التجويد (رواية حفص)',
+                              'Color-Coded Tajweed (Riwayat Hafs)',
+                              'رنگین تجوید (روایتِ حفص)',
+                            ),
+                            style: TextStyle(
+                              color: theme.ornamentPrimary,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => showTajweedLegendSheet(
+                          context,
+                          theme: theme,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.info_outline_rounded,
+                                size: 15,
+                                color: theme.ornamentPrimary,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                tr('دليل الألوان', 'Legend', 'رنگوں کی فہرست'),
+                                style: TextStyle(
+                                  color: theme.ornamentPrimary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Directionality(
+                    textDirection: TextDirection.rtl,
+                    child: RichText(
+                      textAlign: TextAlign.center,
+                      text: TextSpan(
+                        children: [
+                          ...TajweedService.buildColoredSpansFromSegments(
+                            data.ayahSegments,
+                            baseStyle: TextStyle(
+                              fontFamily: 'UthmanicHafs',
+                              color: theme.glyphColor,
+                              fontSize: 22.5,
+                              height: 1.9,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            isDark: theme.isDark,
+                          ),
+                          TextSpan(
+                            text:
+                                ' ﴿${ArabicUtils.toArabicDigits(widget.ayah.ayahNumber)}﴾',
+                            style: TextStyle(
+                              color: theme.ornamentPrimary,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Interactive Colored Word Selector Chips
+            Text(
+              tr(
+                'المس أي كلمة لعرض أحكام التجويد الخاصة بها:',
+                'Tap any word to inspect its Tajweed rules:',
+                'کسی بھی لفظ کے احکامِ تجوید دیکھنے کے لیے اس پر ٹیپ کریں:',
+              ),
+              style: TextStyle(
+                color: theme.secondaryTextColor,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: wordNumbers.map((wNo) {
+                final isSelected = wNo == selectedNo;
+                final segs = data.wordSegmentsByNo[wNo] ?? const [];
+                final hasRules = data.occurrencesForWord(wNo).isNotEmpty;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => _selectWordNo(wNo),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? theme.ornamentPrimary.withValues(alpha: 0.16)
+                          : theme.ornamentFill,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isSelected
+                            ? theme.ornamentPrimary
+                            : (hasRules
+                                  ? theme.ornamentPrimary.withValues(alpha: 0.4)
+                                  : theme.pageInnerBorder),
+                        width: isSelected ? 1.8 : 1.0,
+                      ),
+                    ),
+                    child: Directionality(
+                      textDirection: TextDirection.rtl,
+                      child: RichText(
+                        text: TextSpan(
+                          children: TajweedService.buildColoredSpansFromSegments(
+                            segs,
+                            baseStyle: TextStyle(
+                              fontFamily: 'UthmanicHafs',
+                              color: theme.glyphColor,
+                              fontSize: 19,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            isDark: theme.isDark,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(growable: false),
+            ),
+            const SizedBox(height: 14),
+
+            // Selected Word Tajweed Hero Card
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: theme.ornamentPrimary.withValues(alpha: 0.09),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: theme.ornamentPrimary, width: 1.6),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.pageBackground,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: theme.ornamentPrimary),
+                        ),
+                        child: Directionality(
+                          textDirection: TextDirection.rtl,
+                          child: RichText(
+                            text: TextSpan(
+                              children:
+                                  TajweedService.buildColoredSpansFromSegments(
+                                    selectedWordSegments,
+                                    baseStyle: TextStyle(
+                                      fontFamily: 'UthmanicHafs',
+                                      color: theme.glyphColor,
+                                      fontSize: 28,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                    isDark: theme.isDark,
+                                  ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              tr(
+                                'أحكام التجويد في الكلمة ${L10n.n(selectedNo)}',
+                                'Tajweed in Word ${L10n.n(selectedNo)}',
+                                'لفظ ${L10n.n(selectedNo)} کے احکامِ تجوید',
+                              ),
+                              style: TextStyle(
+                                color: theme.ornamentPrimary,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(
+                              selectedOccurrences.isEmpty
+                                  ? tr(
+                                      'لا توجد أحكام خاصة',
+                                      'No special rules',
+                                      'کوئی خاص حکم نہیں',
+                                    )
+                                  : tr(
+                                      '${L10n.n(selectedOccurrences.length)} حكم تجويدي',
+                                      '${L10n.n(selectedOccurrences.length)} Tajweed rule(s)',
+                                      '${L10n.n(selectedOccurrences.length)} تجوید کے احکام',
+                                    ),
+                              style: TextStyle(
+                                color: theme.secondaryTextColor,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_lineWordsByNo.containsKey(selectedNo))
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: theme.ornamentPrimary,
+                            foregroundColor: Colors.white,
+                            visualDensity: VisualDensity.compact,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          onPressed: () => _pronounceWordNo(selectedNo),
+                          icon: const Icon(Icons.volume_up_rounded, size: 17),
+                          label: Text(
+                            tr('نطق', 'Listen', 'سنیں'),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  if (selectedOccurrences.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: theme.pageBackground,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: theme.pageInnerBorder),
+                      ),
+                      child: Text(
+                        tr(
+                          'لا توجد أحكام تجويد خاصة في هذه الكلمة (تُقرأ طبيعياً بمخارج حروفها الصحيحة).',
+                          'No special Tajweed rules in this word (recite naturally with clear letter articulation).',
+                          'اس لفظ میں تجوید کا کوئی خاص حکم نہیں (حروف کو ان کے درست مخارج سے عام طریقے سے ادا کریں)۔',
+                        ),
+                        style: TextStyle(
+                          color: theme.secondaryTextColor,
+                          fontSize: 13.5,
+                          height: 1.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    )
+                  else
+                    ...selectedOccurrences.map(
+                      (occ) => _buildTajweedRuleCard(occ, theme: theme),
+                    ),
+                ],
+              ),
+            ),
+
+            // All Tajweed Rules in this Ayah
+            if (data.allOccurrences.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Icon(
+                    Icons.rule_rounded,
+                    size: 18,
+                    color: theme.ornamentPrimary,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    tr(
+                      'جميع أحكام التجويد في الآية (${L10n.n(data.allOccurrences.length)}):',
+                      'All Tajweed rules in this ayah (${L10n.n(data.allOccurrences.length)}):',
+                      'آیت کے تمام احکامِ تجوید (${L10n.n(data.allOccurrences.length)}):',
+                    ),
+                    style: TextStyle(
+                      color: theme.glyphColor,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ...data.allOccurrences.map(
+                (occ) => _buildTajweedRuleCard(
+                  occ,
+                  theme: theme,
+                  showWordBadge: true,
+                  isHighlighted: occ.wordNo == selectedNo,
+                  onTap: () => _selectWordNo(occ.wordNo),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildTajweedRuleCard(
+    TajweedOccurrence occ, {
+    required MushafThemeData theme,
+    bool showWordBadge = false,
+    bool isHighlighted = false,
+    VoidCallback? onTap,
+  }) {
+    final ruleColor = occ.rule.color(isDark: theme.isDark);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: isHighlighted
+                ? ruleColor.withValues(alpha: 0.12)
+                : theme.pageBackground,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isHighlighted
+                  ? ruleColor
+                  : ruleColor.withValues(alpha: 0.45),
+              width: isHighlighted ? 1.5 : 1.0,
+            ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                constraints: const BoxConstraints(minWidth: 44),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: ruleColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: ruleColor.withValues(alpha: 0.5)),
+                ),
+                child: Text(
+                  occ.letters,
+                  textDirection: TextDirection.rtl,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'UthmanicHafs',
+                    color: ruleColor,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 9,
+                          height: 9,
+                          decoration: BoxDecoration(
+                            color: ruleColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            occ.rule.title,
+                            style: TextStyle(
+                              color: ruleColor,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        if (showWordBadge)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.ornamentFill,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: theme.pageInnerBorder),
+                            ),
+                            child: Text(
+                              occ.wordPlainText,
+                              textDirection: TextDirection.rtl,
+                              style: TextStyle(
+                                fontFamily: 'UthmanicHafs',
+                                color: theme.glyphColor,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      occ.rule.explanation,
+                      style: TextStyle(
+                        color: theme.glyphColor,
+                        fontSize: 13,
+                        height: 1.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],

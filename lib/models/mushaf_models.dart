@@ -304,6 +304,7 @@ class BookmarkItem {
   final String title;
   final String? snippet;
   final DateTime createdAt;
+  final int? highlightColorValue;
 
   const BookmarkItem({
     this.id,
@@ -315,6 +316,7 @@ class BookmarkItem {
     required this.title,
     this.snippet,
     required this.createdAt,
+    this.highlightColorValue,
   });
 
   bool get isPageBookmark => type == 'page';
@@ -333,6 +335,7 @@ class BookmarkItem {
       createdAt:
           DateTime.tryParse(map['created_at'] as String? ?? '') ??
           DateTime.now(),
+      highlightColorValue: map['highlight_color'] as int?,
     );
   }
 }

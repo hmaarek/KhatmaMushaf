@@ -28,7 +28,7 @@ class DatabaseService {
     });
   }
 
-  static const String _expectedLayoutVersion = 'qcf4_1441h_v1';
+  static const String _expectedLayoutVersion = 'qcf4_1441h_v2_irab_tajweed';
 
   Future<Database> _initDatabase() async {
     final dbFolder = await getDatabasesPath();
@@ -192,9 +192,20 @@ class DatabaseService {
         verse_key TEXT,
         title TEXT NOT NULL,
         snippet TEXT,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        highlight_color INTEGER
       )
     ''');
+    // Seamlessly add `highlight_color` to existing users' bookmarks table if missing.
+    try {
+      final cols = await db.rawQuery('PRAGMA table_info(bookmarks)');
+      final hasColorCol = cols.any((c) => c['name'] == 'highlight_color');
+      if (!hasColorCol) {
+        await db.execute(
+          'ALTER TABLE bookmarks ADD COLUMN highlight_color INTEGER',
+        );
+      }
+    } catch (_) {}
     await db.execute('''
       CREATE TABLE IF NOT EXISTS khatmas (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -554,7 +565,12 @@ class DatabaseService {
   }
 
   /// Toggles an Ayah bookmark for [ayah]. Returns true if bookmarked, false if removed.
-  Future<bool> toggleAyahBookmark(AyahRecord ayah) async {
+  /// Stores [highlightColorValue] (ARGB int) on the bookmark so each saved ayah
+  /// retains the exact color it was saved with.
+  Future<bool> toggleAyahBookmark(
+    AyahRecord ayah, {
+    int? highlightColorValue,
+  }) async {
     final db = await database;
     final existing = await db.query(
       'bookmarks',
@@ -579,9 +595,21 @@ class DatabaseService {
             'سورة ${ayah.surahNameArabic} • الآية ${ArabicUtils.toArabicDigits(ayah.ayahNumber)}',
         'snippet': ayah.textUthmani,
         'created_at': DateTime.now().toIso8601String(),
+        'highlight_color': highlightColorValue,
       });
       return true;
     }
+  }
+
+  /// Locks any legacy saved ayahs that don't yet have a stored color to
+  /// [defaultColorValue] so changing the default color in Settings never alters them.
+  Future<void> backfillMissingBookmarkColors(int defaultColorValue) async {
+    final db = await database;
+    await db.update(
+      'bookmarks',
+      {'highlight_color': defaultColorValue},
+      where: "type = 'ayah' AND highlight_color IS NULL",
+    );
   }
 
   /// Deletes a bookmark by ID.
@@ -590,7 +618,7 @@ class DatabaseService {
     await db.delete('bookmarks', where: 'id = ?', whereArgs: [id]);
   }
 
-  /// Returns `(verseKey, ayahNumber, textIndopak)` for all ayahs on [pageNumber].
+  /// Returns `(verseKey, surahId, ayahNumber, textIndopak)` for all ayahs on [pageNumber].
   Future<
     List<({String verseKey, int surahId, int ayahNumber, String textIndopak})>
   >
@@ -622,5 +650,66 @@ class DatabaseService {
           );
         })
         .toList(growable: false);
+  }
+
+  /// Returns `(verseKey, surahId, ayahNumber, textTajweed)` for all ayahs appearing on [pageNumber]
+  /// (including continuation ayahs that started on the previous page).
+  Future<
+    List<({String verseKey, int surahId, int ayahNumber, String textTajweed})>
+  >
+  getTajweedVersesForPage(int pageNumber) async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      '''
+      SELECT a.verse_key, a.surah_id, a.ayah_number, a.text_tajweed, a.text_uthmani
+      FROM ayahs a
+      WHERE a.verse_key IN (
+        SELECT DISTINCT verse_key FROM line_words WHERE page_number = ?
+      )
+      ORDER BY a.id ASC
+      ''',
+      [pageNumber],
+    );
+    return rows
+        .map((r) {
+          final tj =
+              (r['text_tajweed'] as String?) ??
+              (r['text_uthmani'] as String? ?? '');
+          return (
+            verseKey: r['verse_key'] as String,
+            surahId: r['surah_id'] as int,
+            ayahNumber: r['ayah_number'] as int,
+            textTajweed: tj,
+          );
+        })
+        .toList(growable: false);
+  }
+
+  /// Returns the Riwayat Hafs Tajweed-annotated Uthmani string for [verseKey].
+  Future<String?> getTajweedTextForVerse(String verseKey) async {
+    final db = await database;
+    final rows = await db.query(
+      'ayahs',
+      columns: ['text_tajweed', 'text_uthmani'],
+      where: 'verse_key = ?',
+      whereArgs: [verseKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return (rows.first['text_tajweed'] as String?) ??
+        (rows.first['text_uthmani'] as String?);
+  }
+
+  /// Returns all word-by-word Markaz Tafseer I'rab & QAC morphology rows for [verseKey].
+  Future<List<Map<String, Object?>>> getWordIrabRowsForVerse(
+    String verseKey,
+  ) async {
+    final db = await database;
+    return db.query(
+      'word_irab',
+      where: 'verse_key = ?',
+      whereArgs: [verseKey],
+      orderBy: 'word_no ASC',
+    );
   }
 }

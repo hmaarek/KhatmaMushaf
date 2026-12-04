@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../models/mushaf_models.dart';
 import '../services/font_loader_service.dart';
 import '../services/qcf4_page_metrics.dart';
+import '../services/tajweed_service.dart';
 import '../state/mushaf_controller.dart';
 import '../theme/mushaf_theme.dart';
 import '../utils/arabic_utils.dart';
@@ -60,6 +61,22 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
   Timer? _pendingHudToggleTimer;
   String? _lastTappedWordLocation;
   DateTime? _lastWordTapAt;
+  int? _tajweedLoadingPage;
+
+  void _ensureTajweedLoadedIfNeeded() {
+    if (!widget.controller.tajweedColorsEnabled) return;
+    final page = widget.pageNumber;
+    if (TajweedService.instance.getCachedTajweedForPage(page) != null) return;
+    if (_tajweedLoadingPage == page) return;
+    _tajweedLoadingPage = page;
+    TajweedService.instance.getTajweedForPage(page).then((_) {
+      if (!mounted) return;
+      if (_tajweedLoadingPage == page) {
+        _tajweedLoadingPage = null;
+      }
+      setState(() {});
+    });
+  }
 
   @override
   void initState() {
@@ -148,6 +165,7 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
+        _ensureTajweedLoadedIfNeeded();
         final theme = widget.controller.theme;
         final scaleMode = widget.controller.fontScaleMode;
         final cached = widget.controller.currentPage == widget.pageNumber
@@ -772,8 +790,15 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
     final doubleTapWordEnabled =
         widget.controller.enableSingleTapWordPronunciation;
     final isIndoPak = widget.controller.isIndoPakScript;
-    final effectiveFont = isIndoPak ? 'IndoPak' : fontFamily;
-    final effectiveWordSpacing = isIndoPak ? 1.0 : wordSpacing;
+    final isTajweedMode = widget.controller.tajweedColorsEnabled;
+    final useUnicodeText = isIndoPak || isTajweedMode;
+    final pageTajweed = isTajweedMode
+        ? TajweedService.instance.getCachedTajweedForPage(widget.pageNumber)
+        : null;
+    final effectiveFont = isIndoPak
+        ? 'IndoPak'
+        : (isTajweedMode ? 'UthmanicHafs' : fontFamily);
+    final effectiveWordSpacing = useUnicodeText ? 1.0 : wordSpacing;
     final quranWeight = widget.controller.boldQuranFont
         ? FontWeight.w700
         : FontWeight.w400;
@@ -781,11 +806,78 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
     final spans = <InlineSpan>[];
 
     void addQcfBreakOpportunity() {
-      if (!isIndoPak && allowLineBreakBetweenWords) {
+      if (!useUnicodeText && allowLineBreakBetweenWords) {
         spans.add(
           const TextSpan(text: '\u200B', style: TextStyle(fontSize: 1.0)),
         );
       }
+    }
+
+    void addTajweedOrPlainWordSpans({
+      required LineWord word,
+      required String fallbackText,
+      required GestureRecognizer recognizer,
+      required Color defaultTextColor,
+      required Color? bgColor,
+      required bool appendTrailingSpace,
+    }) {
+      if (isTajweedMode) {
+        final segs = pageTajweed?[word.verseKey]
+            ?.wordSegmentsByNo[word.wordNumberInAyah];
+        if (segs != null && segs.isNotEmpty) {
+          for (final seg in segs) {
+            final segColor = seg.rule != null
+                ? seg.rule!.color(isDark: theme.isDark)
+                : defaultTextColor;
+            spans.add(
+              TextSpan(
+                text: seg.text,
+                recognizer: recognizer,
+                style: TextStyle(
+                  fontFamily: effectiveFont,
+                  fontSize: fontSize,
+                  fontWeight: quranWeight,
+                  height: lineHeight,
+                  leadingDistribution: TextLeadingDistribution.even,
+                  wordSpacing: effectiveWordSpacing,
+                  color: segColor,
+                  backgroundColor: bgColor,
+                ),
+              ),
+            );
+          }
+          if (appendTrailingSpace) {
+            spans.add(
+              TextSpan(
+                text: ' ',
+                style: TextStyle(
+                  fontFamily: effectiveFont,
+                  fontSize: fontSize,
+                  height: lineHeight,
+                  backgroundColor: bgColor,
+                ),
+              ),
+            );
+          }
+          return;
+        }
+      }
+      spans.add(
+        TextSpan(
+          text: appendTrailingSpace ? '$fallbackText ' : fallbackText,
+          recognizer: recognizer,
+          style: TextStyle(
+            fontFamily: effectiveFont,
+            fontSize: fontSize,
+            fontWeight: quranWeight,
+            height: lineHeight,
+            leadingDistribution: TextLeadingDistribution.even,
+            wordSpacing: effectiveWordSpacing,
+            color: defaultTextColor,
+            backgroundColor: bgColor,
+          ),
+        ),
+      );
     }
 
     for (int i = 0; i < line.words.length; i++) {
@@ -807,9 +899,9 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
       } else if (isKhatmaMark) {
         baseBgColor = const Color(0x3D2B8A62);
       } else if (isBookmarkedAyah) {
-        baseBgColor = widget.controller.savedAyahHighlightColor.withValues(
-          alpha: 0.28,
-        );
+        baseBgColor = widget.controller
+            .highlightColorForAyah(word.verseKey)
+            .withValues(alpha: 0.28);
       }
 
       final Color wordBgColor = isSelectedWord
@@ -840,7 +932,7 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
           ),
         );
         if (!isLastInLine) {
-          if (isIndoPak) {
+          if (useUnicodeText) {
             spans.add(
               TextSpan(
                 text: ' ',
@@ -867,10 +959,10 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
           },
         );
         _recognizers.add(markRecognizer);
-        final markText = isIndoPak ? word.wordUthmani.trim() : word.qpcV1;
+        final markText = useUnicodeText ? word.wordUthmani.trim() : word.qpcV1;
         spans.add(
           TextSpan(
-            text: (isIndoPak && !isLastInLine) ? '$markText ' : markText,
+            text: (useUnicodeText && !isLastInLine) ? '$markText ' : markText,
             recognizer: markRecognizer,
             style: TextStyle(
               fontFamily: effectiveFont,
@@ -891,7 +983,7 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
       } else if (word.hasTrailingVerseMarker) {
         final wordPart = isIndoPak
             ? _toIndoPakWord(word.cleanWordUthmani)
-            : word.wordOnlyQpcV1;
+            : (isTajweedMode ? word.cleanWordUthmani : word.wordOnlyQpcV1);
 
         final wordRecognizer = _WordTapAndLongPressRecognizer(
           onTap: doubleTapWordEnabled && widget.onWordTap != null
@@ -905,21 +997,13 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
         );
         _recognizers.add(wordRecognizer);
 
-        spans.add(
-          TextSpan(
-            text: wordPart,
-            recognizer: wordRecognizer,
-            style: TextStyle(
-              fontFamily: effectiveFont,
-              fontSize: fontSize,
-              fontWeight: quranWeight,
-              height: lineHeight,
-              leadingDistribution: TextLeadingDistribution.even,
-              wordSpacing: effectiveWordSpacing,
-              color: wordTextColor,
-              backgroundColor: isSelectedWord ? wordBgColor : baseBgColor,
-            ),
-          ),
+        addTajweedOrPlainWordSpans(
+          word: word,
+          fallbackText: wordPart,
+          recognizer: wordRecognizer,
+          defaultTextColor: wordTextColor,
+          bgColor: isSelectedWord ? wordBgColor : baseBgColor,
+          appendTrailingSpace: false,
         );
 
         spans.add(
@@ -938,7 +1022,7 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
         );
 
         if (!isLastInLine) {
-          if (isIndoPak) {
+          if (useUnicodeText) {
             spans.add(
               TextSpan(
                 text: ' ',
@@ -969,23 +1053,15 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
         _recognizers.add(wordRecognizer);
         final wText = isIndoPak
             ? _toIndoPakWord(word.cleanWordUthmani)
-            : word.qpcV1;
+            : (isTajweedMode ? word.cleanWordUthmani : word.qpcV1);
 
-        spans.add(
-          TextSpan(
-            text: (isIndoPak && !isLastInLine) ? '$wText ' : wText,
-            recognizer: wordRecognizer,
-            style: TextStyle(
-              fontFamily: effectiveFont,
-              fontSize: fontSize,
-              fontWeight: quranWeight,
-              height: lineHeight,
-              leadingDistribution: TextLeadingDistribution.even,
-              wordSpacing: effectiveWordSpacing,
-              color: wordTextColor,
-              backgroundColor: isSelectedWord ? wordBgColor : baseBgColor,
-            ),
-          ),
+        addTajweedOrPlainWordSpans(
+          word: word,
+          fallbackText: wText,
+          recognizer: wordRecognizer,
+          defaultTextColor: wordTextColor,
+          bgColor: isSelectedWord ? wordBgColor : baseBgColor,
+          appendTrailingSpace: useUnicodeText && !isLastInLine,
         );
         if (!isLastInLine) {
           addQcfBreakOpportunity();
@@ -1034,9 +1110,9 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
       } else if (isKhatmaMark) {
         baseBgColor = const Color(0x3D2B8A62);
       } else if (isBookmarkedAyah) {
-        baseBgColor = widget.controller.savedAyahHighlightColor.withValues(
-          alpha: 0.28,
-        );
+        baseBgColor = widget.controller
+            .highlightColorForAyah(word.verseKey)
+            .withValues(alpha: 0.28);
       }
 
       final Color? wordBgColor = isSelectedWord
@@ -1143,8 +1219,9 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
     required MushafThemeData theme,
   }) {
     final isIndoPak = widget.controller.isIndoPakScript;
+    final useUnicodeSpans = isIndoPak || widget.controller.tajweedColorsEnabled;
 
-    if (!isIndoPak) {
+    if (!useUnicodeSpans) {
       final wordWidgets = _buildQcf4WordWidgets(
         line: line,
         fontFamily: fontFamily,
@@ -1258,23 +1335,25 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
       widget.pageNumber,
     );
     final isIndoPak = widget.controller.isIndoPakScript;
+    final isTajweedMode = widget.controller.tajweedColorsEnabled;
+    final useUnicodeSpans = isIndoPak || isTajweedMode;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final availWidth = (constraints.maxWidth - 8.0).clamp(180.0, 1400.0);
         // Baseline visual glyph size matching Standard (100%) on this screen width
-        final double baseVisualSize = isIndoPak
+        final double baseVisualSize = useUnicodeSpans
             ? (availWidth / 15.0).clamp(18.0, 52.0)
             : (availWidth / 16.30).clamp(18.0, 56.0);
         final double targetFontSize = baseVisualSize * userFontScale;
-        final double lineHeight = isIndoPak ? 1.85 : 1.82;
+        final double lineHeight = useUnicodeSpans ? 1.85 : 1.82;
 
         final blocks = <Widget>[];
         final pendingSpans = <InlineSpan>[];
         final pendingQcfWidgets = <Widget>[];
 
         void flushPendingText() {
-          if (!isIndoPak) {
+          if (!useUnicodeSpans) {
             if (pendingQcfWidgets.isEmpty) return;
             final widgetsCopy = List<Widget>.from(pendingQcfWidgets);
             pendingQcfWidgets.clear();
@@ -1350,7 +1429,7 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
               ),
             );
           } else if (line.words.isNotEmpty) {
-            if (!isIndoPak) {
+            if (!useUnicodeSpans) {
               pendingQcfWidgets.addAll(
                 _buildQcf4WordWidgets(
                   line: line,
@@ -1366,7 +1445,7 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
                   TextSpan(
                     text: ' ',
                     style: TextStyle(
-                      fontFamily: 'IndoPak',
+                      fontFamily: isIndoPak ? 'IndoPak' : 'UthmanicHafs',
                       fontSize: targetFontSize,
                       height: lineHeight,
                     ),
@@ -1428,6 +1507,7 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
       widget.pageNumber,
     );
     final isIndoPak = widget.controller.isIndoPakScript;
+    final isTajweedMode = widget.controller.tajweedColorsEnabled;
     final targetEm = qcf4TargetLineEmForPage(widget.pageNumber);
 
     return LayoutBuilder(
@@ -1445,8 +1525,8 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
         // Compute one uniform font size for every line on this page so all 15
         // lines share identical stroke weight and visual rhythm.
         final double uniformFontSize;
-        if (isIndoPak) {
-          uniformFontSize = (availWidth / 14.5).clamp(18.0, 42.0) * fontScale;
+        if (isIndoPak || isTajweedMode) {
+          uniformFontSize = (availWidth / 14.8).clamp(18.0, 42.0) * fontScale;
         } else {
           final widthFont = availWidth / (targetEm + 0.20);
           final heightFont = slotHeight / 1.56;
@@ -1537,8 +1617,10 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
     required double baseFontSize,
   }) {
     final isIndoPak = widget.controller.isIndoPakScript;
+    final isTajweedMode = widget.controller.tajweedColorsEnabled;
+    final useUnicodeSpans = isIndoPak || isTajweedMode;
 
-    if (!isIndoPak) {
+    if (!useUnicodeSpans) {
       final wordWidgets = _buildQcf4WordWidgets(
         line: line,
         fontFamily: fontFamily,
@@ -1570,7 +1652,7 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
       fontFamily: fontFamily,
       theme: theme,
       fontSize: baseFontSize,
-      lineHeight: 1.15,
+      lineHeight: isTajweedMode ? 1.55 : 1.15,
       wordSpacing: 0.0,
     );
 

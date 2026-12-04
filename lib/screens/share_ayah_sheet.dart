@@ -1,9 +1,11 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/l10n.dart';
 import '../models/mushaf_models.dart';
@@ -22,6 +24,70 @@ enum AyahShareFormat {
   textWithTashkeel,
   plainTextNoTashkeel,
 }
+
+/// Visual burn / dimming style applied over photo backgrounds to guarantee razor-sharp text.
+enum ShareCardBurnMode { deepBurn, warmAmber, softFrosted }
+
+/// Optional canvas aspect ratio for shared images & videos.
+enum ShareCardAspectRatio { auto, square, story }
+
+/// Text ink tone when rendering Quranic verses over a photo background.
+enum SharePhotoTextTone { ivoryWhite, warmGold }
+
+class _BuiltInWallpaper {
+  final String assetPath;
+  final String arLabel;
+  final String enLabel;
+  final String urLabel;
+
+  const _BuiltInWallpaper({
+    required this.assetPath,
+    required this.arLabel,
+    required this.enLabel,
+    required this.urLabel,
+  });
+
+  String get label => tr(arLabel, enLabel, urLabel);
+}
+
+const List<_BuiltInWallpaper> _curatedWallpapers = <_BuiltInWallpaper>[
+  _BuiltInWallpaper(
+    assetPath: 'assets/images/share_bg/bg_makkah_night.jpg',
+    arLabel: 'مكة',
+    enLabel: 'Makkah',
+    urLabel: 'مکہ',
+  ),
+  _BuiltInWallpaper(
+    assetPath: 'assets/images/share_bg/bg_madinah_dusk.jpg',
+    arLabel: 'المدينة',
+    enLabel: 'Madinah',
+    urLabel: 'مدینہ',
+  ),
+  _BuiltInWallpaper(
+    assetPath: 'assets/images/share_bg/bg_starry_desert.jpg',
+    arLabel: 'ليلي',
+    enLabel: 'Starry',
+    urLabel: 'تاروں بھری رات',
+  ),
+  _BuiltInWallpaper(
+    assetPath: 'assets/images/share_bg/bg_golden_clouds.jpg',
+    arLabel: 'غروب',
+    enLabel: 'Sunset',
+    urLabel: 'غروب',
+  ),
+  _BuiltInWallpaper(
+    assetPath: 'assets/images/share_bg/bg_misty_mountains.jpg',
+    arLabel: 'فجر',
+    enLabel: 'Dawn',
+    urLabel: 'فجر',
+  ),
+  _BuiltInWallpaper(
+    assetPath: 'assets/images/share_bg/bg_emerald_arabesque.jpg',
+    arLabel: 'زمردي',
+    enLabel: 'Emerald',
+    urLabel: 'زمرد',
+  ),
+];
 
 /// Opens the modal sheet allowing the user to select how many ayahs to share
 /// starting from [initialAyah] and choose between:
@@ -57,6 +123,8 @@ class _ShareAyahsSheetState extends State<_ShareAyahsSheet>
     with SingleTickerProviderStateMixin {
   static const int _maxTextOrImageAyahs = 15;
   static const int _maxVideoRecitationAyahs = 7;
+  static const String _prefHideAppReference = 'mushaf_share_hide_app_ref';
+  static const String _prefMinimalCardLayout = 'mushaf_share_minimal_layout';
 
   final GlobalKey _cardBoundaryKey = GlobalKey();
   late final AnimationController _ambientLightController;
@@ -67,12 +135,25 @@ class _ShareAyahsSheetState extends State<_ShareAyahsSheet>
   late MushafThemeType _cardThemeType;
   late QuranReciter _selectedReciter;
 
+  String? _selectedWallpaperAsset;
+  String? _customImagePath;
+  ShareCardBurnMode _burnMode = ShareCardBurnMode.deepBurn;
+  double _burnIntensity = 0.56;
+  ShareCardAspectRatio _aspectRatio = ShareCardAspectRatio.auto;
+  SharePhotoTextTone _photoTextTone = SharePhotoTextTone.ivoryWhite;
+  bool _hideAppReference = false;
+  bool _minimalCardLayout = false;
+  bool _pickingImage = false;
+
   List<AyahRecord> _ayahs = const <AyahRecord>[];
   bool _loadingAyahs = true;
   bool _sharing = false;
   bool _cancelRequested = false;
   double _shareProgress = 0.0;
   String? _shareProgressStatus;
+
+  bool get _hasPhotoBackground =>
+      _customImagePath != null || _selectedWallpaperAsset != null;
 
   int get _effectiveMaxCount {
     final cap = _format == AyahShareFormat.videoWithRecitation
@@ -105,6 +186,108 @@ class _ShareAyahsSheetState extends State<_ShareAyahsSheet>
     );
     _ayahs = <AyahRecord>[widget.initialAyah];
     _loadSelectedRange(1);
+    _loadSharePreferences();
+  }
+
+  Future<void> _loadSharePreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final hideRef = prefs.getBool(_prefHideAppReference) ?? false;
+      final minimal = prefs.getBool(_prefMinimalCardLayout) ?? false;
+      if (mounted &&
+          (hideRef != _hideAppReference || minimal != _minimalCardLayout)) {
+        setState(() {
+          _hideAppReference = hideRef;
+          _minimalCardLayout = minimal;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _setHideAppReference(bool value) async {
+    setState(() => _hideAppReference = value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefHideAppReference, value);
+    } catch (_) {}
+  }
+
+  Future<void> _setMinimalCardLayout(bool value) async {
+    setState(() => _minimalCardLayout = value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefMinimalCardLayout, value);
+    } catch (_) {}
+  }
+
+  /// Estimates average perceptual luminance of [bytes] (0.0 dark .. 1.0 bright)
+  /// and maps it to a natural starting burn intensity so bright photos dim more
+  /// while dark atmospheric photos preserve their glow.
+  Future<double> _estimateAutoBurnIntensity(Uint8List bytes) async {
+    try {
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 32);
+      final frame = await codec.getNextFrame();
+      final img = frame.image;
+      final rgba = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+      img.dispose();
+      codec.dispose();
+      if (rgba == null) return 0.56;
+      final data = rgba.buffer.asUint8List();
+      double lumSum = 0.0;
+      int pixels = 0;
+      for (int i = 0; i + 3 < data.length; i += 4) {
+        final r = data[i];
+        final g = data[i + 1];
+        final b = data[i + 2];
+        lumSum += (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+        pixels++;
+      }
+      if (pixels == 0) return 0.56;
+      final avgLum = (lumSum / pixels).clamp(0.0, 1.0);
+      return (0.38 + avgLum * 0.40).clamp(0.38, 0.78);
+    } catch (_) {
+      return 0.56;
+    }
+  }
+
+  Future<void> _selectBuiltInWallpaper(String assetPath) async {
+    setState(() {
+      _selectedWallpaperAsset = assetPath;
+      _customImagePath = null;
+    });
+    try {
+      final bd = await rootBundle.load(assetPath);
+      final autoBurn = await _estimateAutoBurnIntensity(
+        bd.buffer.asUint8List(),
+      );
+      if (mounted && _selectedWallpaperAsset == assetPath) {
+        setState(() => _burnIntensity = autoBurn);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _pickPhotoFromGallery() async {
+    if (_pickingImage || _sharing) return;
+    setState(() => _pickingImage = true);
+    try {
+      final pickedPath = await MushafSystemService.instance
+          .pickBackgroundImage();
+      if (!mounted || pickedPath == null || pickedPath.isEmpty) return;
+      final file = File(pickedPath);
+      if (!await file.exists()) return;
+      final bytes = await file.readAsBytes();
+      final autoBurn = await _estimateAutoBurnIntensity(bytes);
+      if (!mounted) return;
+      setState(() {
+        _customImagePath = pickedPath;
+        _selectedWallpaperAsset = null;
+        _burnIntensity = autoBurn;
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _pickingImage = false);
+      }
+    }
   }
 
   @override
@@ -884,78 +1067,866 @@ class _ShareAyahsSheetState extends State<_ShareAyahsSheet>
 
                       if (_isVisualCardFormat) ...[
                         const SizedBox(height: 10),
-                        // Quick theme selector for the decorated image/video card
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: MushafThemeData.all.map((t) {
-                            final isSel = t.type == _cardThemeType;
-                            final label = switch (t.type) {
-                              MushafThemeType.warmPaper => tr(
-                                'ورق المصحف',
-                                'Warm Paper',
-                                'مصحف پیپر',
-                              ),
-                              MushafThemeType.crispWhite => tr(
-                                'أبيض ناصع',
-                                'Crisp White',
-                                'سفید',
-                              ),
-                              MushafThemeType.amoledDark => tr(
-                                'داكن فخم',
-                                'Royal Dark',
-                                'ڈارک',
-                              ),
-                            };
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                              ),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(18),
-                                onTap: () =>
-                                    setState(() => _cardThemeType = t.type),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 11,
-                                    vertical: 5,
+                        // Background Style: Classic Mushaf Themes + Photo Gallery + Curated Wallpapers
+                        Container(
+                          padding: const EdgeInsets.all(11),
+                          decoration: BoxDecoration(
+                            color: theme.ornamentFill,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: theme.pageInnerBorder),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    Icons.wallpaper_rounded,
+                                    size: 17,
+                                    color: theme.ornamentPrimary,
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: t.pageBackground,
-                                    borderRadius: BorderRadius.circular(18),
-                                    border: Border.all(
-                                      color: isSel
-                                          ? theme.ornamentPrimary
-                                          : theme.pageInnerBorder,
-                                      width: isSel ? 2.0 : 1.0,
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    tr(
+                                      'خلفية البطاقة (ألوان المصحف أو صورة)',
+                                      'Card Background (Mushaf or Photo)',
+                                      'کارڈ کا پس منظر (مصحف یا تصویر)',
+                                    ),
+                                    style: TextStyle(
+                                      color: theme.glyphColor,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
                                     ),
                                   ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (isSel) ...[
-                                        Icon(
-                                          Icons.check_circle_rounded,
-                                          size: 14,
-                                          color: t.ornamentPrimary,
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              // Row A: Classic 3 Mushaf Themes
+                              Row(
+                                children: MushafThemeData.all.map((t) {
+                                  final isSel =
+                                      !_hasPhotoBackground &&
+                                      t.type == _cardThemeType;
+                                  final label = switch (t.type) {
+                                    MushafThemeType.warmPaper => tr(
+                                      'ورق المصحف',
+                                      'Warm Paper',
+                                      'مصحف پیپر',
+                                    ),
+                                    MushafThemeType.crispWhite => tr(
+                                      'أبيض ناصع',
+                                      'Crisp White',
+                                      'سفید',
+                                    ),
+                                    MushafThemeType.amoledDark => tr(
+                                      'داكن فخم',
+                                      'Royal Dark',
+                                      'ڈارک',
+                                    ),
+                                  };
+                                  return Expanded(
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 3,
+                                      ),
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(10),
+                                        onTap: _sharing
+                                            ? null
+                                            : () => setState(() {
+                                                _cardThemeType = t.type;
+                                                _selectedWallpaperAsset = null;
+                                                _customImagePath = null;
+                                              }),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 6,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: t.pageBackground,
+                                            borderRadius: BorderRadius.circular(
+                                              10,
+                                            ),
+                                            border: Border.all(
+                                              color: isSel
+                                                  ? theme.ornamentPrimary
+                                                  : theme.pageInnerBorder,
+                                              width: isSel ? 2.0 : 1.0,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              if (isSel) ...[
+                                                Icon(
+                                                  Icons.check_circle_rounded,
+                                                  size: 13,
+                                                  color: t.ornamentPrimary,
+                                                ),
+                                                const SizedBox(width: 3),
+                                              ],
+                                              Flexible(
+                                                child: Text(
+                                                  label,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: t.glyphColor,
+                                                    fontSize: 11,
+                                                    fontWeight: isSel
+                                                        ? FontWeight.w800
+                                                        : FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         ),
-                                        const SizedBox(width: 4),
-                                      ],
-                                      Text(
-                                        label,
+                                      ),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                              const SizedBox(height: 9),
+                              // Row B: Pick Photo from Device + 6 Curated Offline Wallpapers
+                              SizedBox(
+                                height: 74,
+                                child: ListView(
+                                  scrollDirection: Axis.horizontal,
+                                  children: [
+                                    // Pick from device gallery button
+                                    Padding(
+                                      padding: const EdgeInsetsDirectional.only(
+                                        end: 8,
+                                      ),
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(12),
+                                        onTap: _sharing
+                                            ? null
+                                            : _pickPhotoFromGallery,
+                                        child: Container(
+                                          width: 68,
+                                          decoration: BoxDecoration(
+                                            color: _customImagePath != null
+                                                ? Colors.black
+                                                : theme.pageBackground,
+                                            borderRadius: BorderRadius.circular(
+                                              12,
+                                            ),
+                                            border: Border.all(
+                                              color: _customImagePath != null
+                                                  ? theme.ornamentPrimary
+                                                  : theme.ornamentPrimary
+                                                        .withValues(
+                                                          alpha: 0.65,
+                                                        ),
+                                              width: _customImagePath != null
+                                                  ? 2.2
+                                                  : 1.3,
+                                            ),
+                                          ),
+                                          clipBehavior: Clip.antiAlias,
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              if (_customImagePath != null)
+                                                Image.file(
+                                                  File(_customImagePath!),
+                                                  fit: BoxFit.cover,
+                                                ),
+                                              Container(
+                                                color: _customImagePath != null
+                                                    ? Colors.black.withValues(
+                                                        alpha: 0.45,
+                                                      )
+                                                    : Colors.transparent,
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 4,
+                                                    ),
+                                                child: Column(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  children: [
+                                                    if (_pickingImage)
+                                                      SizedBox(
+                                                        width: 18,
+                                                        height: 18,
+                                                        child:
+                                                            CircularProgressIndicator(
+                                                              strokeWidth: 2,
+                                                              color: theme
+                                                                  .ornamentPrimary,
+                                                            ),
+                                                      )
+                                                    else
+                                                      Icon(
+                                                        Icons
+                                                            .add_photo_alternate_rounded,
+                                                        size: 22,
+                                                        color:
+                                                            _customImagePath !=
+                                                                null
+                                                            ? Colors.white
+                                                            : theme
+                                                                  .ornamentPrimary,
+                                                      ),
+                                                    const SizedBox(height: 3),
+                                                    Text(
+                                                      _customImagePath != null
+                                                          ? tr(
+                                                              'تغيير',
+                                                              'Change',
+                                                              'بدلیں',
+                                                            )
+                                                          : tr(
+                                                              'من جهازي',
+                                                              'My Photo',
+                                                              'میری تصویر',
+                                                            ),
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      textAlign:
+                                                          TextAlign.center,
+                                                      style: TextStyle(
+                                                        color:
+                                                            _customImagePath !=
+                                                                null
+                                                            ? Colors.white
+                                                            : theme.glyphColor,
+                                                        fontSize: 10.5,
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              if (_customImagePath != null)
+                                                Positioned(
+                                                  top: 4,
+                                                  right: 4,
+                                                  child: Container(
+                                                    decoration:
+                                                        const BoxDecoration(
+                                                          color: Color(
+                                                            0xFF2B8A62,
+                                                          ),
+                                                          shape:
+                                                              BoxShape.circle,
+                                                        ),
+                                                    padding:
+                                                        const EdgeInsets.all(2),
+                                                    child: const Icon(
+                                                      Icons.check_rounded,
+                                                      size: 10,
+                                                      color: Colors.white,
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    // 6 Curated Offline Wallpapers
+                                    for (final wp in _curatedWallpapers)
+                                      Padding(
+                                        padding:
+                                            const EdgeInsetsDirectional.only(
+                                              end: 8,
+                                            ),
+                                        child: InkWell(
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                          onTap: _sharing
+                                              ? null
+                                              : () => _selectBuiltInWallpaper(
+                                                  wp.assetPath,
+                                                ),
+                                          child: Container(
+                                            width: 64,
+                                            decoration: BoxDecoration(
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                              border: Border.all(
+                                                color:
+                                                    _selectedWallpaperAsset ==
+                                                        wp.assetPath
+                                                    ? theme.ornamentPrimary
+                                                    : theme.pageInnerBorder,
+                                                width:
+                                                    _selectedWallpaperAsset ==
+                                                        wp.assetPath
+                                                    ? 2.2
+                                                    : 1.0,
+                                              ),
+                                            ),
+                                            clipBehavior: Clip.antiAlias,
+                                            child: Stack(
+                                              fit: StackFit.expand,
+                                              children: [
+                                                Image.asset(
+                                                  wp.assetPath,
+                                                  fit: BoxFit.cover,
+                                                ),
+                                                Align(
+                                                  alignment:
+                                                      Alignment.bottomCenter,
+                                                  child: Container(
+                                                    width: double.infinity,
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 3,
+                                                          vertical: 3,
+                                                        ),
+                                                    decoration: BoxDecoration(
+                                                      gradient: LinearGradient(
+                                                        begin:
+                                                            Alignment.topCenter,
+                                                        end: Alignment
+                                                            .bottomCenter,
+                                                        colors: [
+                                                          Colors.transparent,
+                                                          Colors.black
+                                                              .withValues(
+                                                                alpha: 0.78,
+                                                              ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                    child: Text(
+                                                      wp.label,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      textAlign:
+                                                          TextAlign.center,
+                                                      style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontSize: 10,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                if (_selectedWallpaperAsset ==
+                                                    wp.assetPath)
+                                                  Positioned(
+                                                    top: 4,
+                                                    right: 4,
+                                                    child: Container(
+                                                      decoration:
+                                                          const BoxDecoration(
+                                                            color: Color(
+                                                              0xFF2B8A62,
+                                                            ),
+                                                            shape:
+                                                                BoxShape.circle,
+                                                          ),
+                                                      padding:
+                                                          const EdgeInsets.all(
+                                                            2,
+                                                          ),
+                                                      child: const Icon(
+                                                        Icons.check_rounded,
+                                                        size: 10,
+                                                        color: Colors.white,
+                                                      ),
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+
+                              // Burn Mode & Text Clarity Controls (when photo background active)
+                              if (_hasPhotoBackground) ...[
+                                const SizedBox(height: 10),
+                                Divider(
+                                  height: 1,
+                                  color: theme.pageInnerBorder.withValues(
+                                    alpha: 0.6,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                // 3 Burn Presets
+                                Row(
+                                  children: [
+                                    for (final entry in [
+                                      (
+                                        mode: ShareCardBurnMode.deepBurn,
+                                        icon: Icons.contrast_rounded,
+                                        label: tr(
+                                          'حرق داكن',
+                                          'Deep Burn',
+                                          'گہرا برن',
+                                        ),
+                                      ),
+                                      (
+                                        mode: ShareCardBurnMode.warmAmber,
+                                        icon: Icons.wb_twilight_rounded,
+                                        label: tr(
+                                          'دفء تراثي',
+                                          'Warm Burn',
+                                          'سنہری برن',
+                                        ),
+                                      ),
+                                      (
+                                        mode: ShareCardBurnMode.softFrosted,
+                                        icon: Icons.blur_on_rounded,
+                                        label: tr(
+                                          'ضبابي ناعم',
+                                          'Frosted',
+                                          'ہلکا دھندلا',
+                                        ),
+                                      ),
+                                    ])
+                                      Expanded(
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 3,
+                                          ),
+                                          child: InkWell(
+                                            borderRadius: BorderRadius.circular(
+                                              9,
+                                            ),
+                                            onTap: _sharing
+                                                ? null
+                                                : () => setState(
+                                                    () =>
+                                                        _burnMode = entry.mode,
+                                                  ),
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    vertical: 6,
+                                                    horizontal: 4,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: _burnMode == entry.mode
+                                                    ? theme.ornamentPrimary
+                                                    : theme.pageBackground,
+                                                borderRadius:
+                                                    BorderRadius.circular(9),
+                                                border: Border.all(
+                                                  color: _burnMode == entry.mode
+                                                      ? theme.ornamentPrimary
+                                                      : theme.pageInnerBorder,
+                                                ),
+                                              ),
+                                              child: Row(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                children: [
+                                                  Icon(
+                                                    entry.icon,
+                                                    size: 13,
+                                                    color:
+                                                        _burnMode == entry.mode
+                                                        ? Colors.white
+                                                        : theme.ornamentPrimary,
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Flexible(
+                                                    child: Text(
+                                                      entry.label,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        color:
+                                                            _burnMode ==
+                                                                entry.mode
+                                                            ? Colors.white
+                                                            : theme.glyphColor,
+                                                        fontSize: 11,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                // Burn Intensity Slider
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.brightness_medium_rounded,
+                                      size: 16,
+                                      color: theme.ornamentPrimary,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      tr(
+                                        'إعتام الخلفية',
+                                        'Burn / Dim',
+                                        'پس منظر کی گہرائی',
+                                      ),
+                                      style: TextStyle(
+                                        color: theme.glyphColor,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: SliderTheme(
+                                        data: SliderTheme.of(context).copyWith(
+                                          trackHeight: 3.5,
+                                          thumbShape:
+                                              const RoundSliderThumbShape(
+                                                enabledThumbRadius: 7,
+                                              ),
+                                          overlayShape:
+                                              const RoundSliderOverlayShape(
+                                                overlayRadius: 14,
+                                              ),
+                                        ),
+                                        child: Slider(
+                                          value: _burnIntensity,
+                                          min: 0.25,
+                                          max: 0.85,
+                                          activeColor: theme.ornamentPrimary,
+                                          inactiveColor: theme.pageInnerBorder,
+                                          onChanged: _sharing
+                                              ? null
+                                              : (v) => setState(
+                                                  () => _burnIntensity = v,
+                                                ),
+                                        ),
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      width: 34,
+                                      child: Text(
+                                        '${L10n.n((_burnIntensity * 100).round())}%',
+                                        textAlign: TextAlign.end,
                                         style: TextStyle(
-                                          color: t.glyphColor,
+                                          color: theme.ornamentPrimary,
                                           fontSize: 11.5,
-                                          fontWeight: isSel
-                                              ? FontWeight.w800
-                                              : FontWeight.w600,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                // Text Color Tone Toggle (Ivory White vs Warm Gold)
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.format_color_text_rounded,
+                                      size: 16,
+                                      color: theme.ornamentPrimary,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      tr(
+                                        'لون الآيات:',
+                                        'Text Tone:',
+                                        'متن کا رنگ:',
+                                      ),
+                                      style: TextStyle(
+                                        color: theme.glyphColor,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    for (final tone in [
+                                      (
+                                        val: SharePhotoTextTone.ivoryWhite,
+                                        dot: const Color(0xFFFFFDF7),
+                                        label: tr(
+                                          'أبيض عاجي',
+                                          'Ivory White',
+                                          'سفید',
+                                        ),
+                                      ),
+                                      (
+                                        val: SharePhotoTextTone.warmGold,
+                                        dot: const Color(0xFFFCE5B4),
+                                        label: tr(
+                                          'ذهبي دافئ',
+                                          'Warm Gold',
+                                          'سنہری',
+                                        ),
+                                      ),
+                                    ])
+                                      Padding(
+                                        padding:
+                                            const EdgeInsetsDirectional.only(
+                                              end: 6,
+                                            ),
+                                        child: InkWell(
+                                          borderRadius: BorderRadius.circular(
+                                            14,
+                                          ),
+                                          onTap: _sharing
+                                              ? null
+                                              : () => setState(
+                                                  () =>
+                                                      _photoTextTone = tone.val,
+                                                ),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 9,
+                                              vertical: 4,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: _photoTextTone == tone.val
+                                                  ? theme.ornamentPrimary
+                                                        .withValues(alpha: 0.18)
+                                                  : theme.pageBackground,
+                                              borderRadius:
+                                                  BorderRadius.circular(14),
+                                              border: Border.all(
+                                                color:
+                                                    _photoTextTone == tone.val
+                                                    ? theme.ornamentPrimary
+                                                    : theme.pageInnerBorder,
+                                              ),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Container(
+                                                  width: 10,
+                                                  height: 10,
+                                                  decoration: BoxDecoration(
+                                                    color: tone.dot,
+                                                    shape: BoxShape.circle,
+                                                    border: Border.all(
+                                                      color: Colors.black38,
+                                                      width: 0.8,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 5),
+                                                Text(
+                                                  tone.label,
+                                                  style: TextStyle(
+                                                    color: theme.glyphColor,
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
+
+                              const SizedBox(height: 8),
+                              Divider(
+                                height: 1,
+                                color: theme.pageInnerBorder.withValues(
+                                  alpha: 0.6,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              // Aspect Ratio Selector (Auto / 1:1 Square / 9:16 Story)
+                              Row(
+                                children: [
+                                  Icon(
+                                    Icons.aspect_ratio_rounded,
+                                    size: 16,
+                                    color: theme.ornamentPrimary,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    tr('الأبعاد:', 'Size:', 'سائز:'),
+                                    style: TextStyle(
+                                      color: theme.glyphColor,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  for (final ar in [
+                                    (
+                                      val: ShareCardAspectRatio.auto,
+                                      label: tr('تلقائي', 'Auto', 'خودکار'),
+                                    ),
+                                    (
+                                      val: ShareCardAspectRatio.square,
+                                      label: tr('مربع ١:١', '1:1', '١:١'),
+                                    ),
+                                    (
+                                      val: ShareCardAspectRatio.story,
+                                      label: tr('قصة ٩:١٦', 'Story 9:16', '٩:١٦'),
+                                    ),
+                                  ])
+                                    Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 2.5,
+                                        ),
+                                        child: InkWell(
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          onTap: _sharing
+                                              ? null
+                                              : () => setState(
+                                                  () => _aspectRatio = ar.val,
+                                                ),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 5,
+                                              horizontal: 4,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: _aspectRatio == ar.val
+                                                  ? theme.ornamentPrimary
+                                                  : theme.pageBackground,
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: _aspectRatio == ar.val
+                                                    ? theme.ornamentPrimary
+                                                    : theme.pageInnerBorder,
+                                              ),
+                                            ),
+                                            child: Text(
+                                              ar.label,
+                                              textAlign: TextAlign.center,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: _aspectRatio == ar.val
+                                                    ? Colors.white
+                                                    : theme.glyphColor,
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              // Clean Shareable Card Toggle (Remove App Reference)
+                              InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: _sharing
+                                    ? null
+                                    : () => _setHideAppReference(
+                                        !_hideAppReference,
+                                      ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 2,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.auto_awesome_rounded,
+                                        size: 16,
+                                        color: theme.ornamentPrimary,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          tr(
+                                            'إخفاء اسم التطبيق (تصميم نقي للمشاركة)',
+                                            'Hide app reference (clean shareable card)',
+                                            'ایپ کا حوالہ چھپائیں (صاف کارڈ)',
+                                          ),
+                                          style: TextStyle(
+                                            color: theme.glyphColor,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                      Transform.scale(
+                                        scale: 0.82,
+                                        child: Switch.adaptive(
+                                          activeThumbColor:
+                                              theme.ornamentPrimary,
+                                          value: _hideAppReference,
+                                          onChanged: _sharing
+                                              ? null
+                                              : _setHideAppReference,
                                         ),
                                       ),
                                     ],
                                   ),
                                 ),
                               ),
-                            );
-                          }).toList(),
+                              // Minimal Card Layout Toggle (Remove Surah Header, Juz, Page — keep Ayahs + Surah name at bottom)
+                              InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: _sharing
+                                    ? null
+                                    : () => _setMinimalCardLayout(
+                                        !_minimalCardLayout,
+                                      ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 2,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.crop_free_rounded,
+                                        size: 16,
+                                        color: theme.ornamentPrimary,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          tr(
+                                            'إخفاء الترويسة (الآيات واسم السورة فقط)',
+                                            'Minimal layout (ayahs & surah name only)',
+                                            'سادہ ڈیزائن (صرف آیات اور سورۃ کا نام)',
+                                          ),
+                                          style: TextStyle(
+                                            color: theme.glyphColor,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                      Transform.scale(
+                                        scale: 0.82,
+                                        child: Switch.adaptive(
+                                          activeThumbColor:
+                                              theme.ornamentPrimary,
+                                          value: _minimalCardLayout,
+                                          onChanged: _sharing
+                                              ? null
+                                              : _setMinimalCardLayout,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
 
@@ -985,6 +1956,14 @@ class _ShareAyahsSheetState extends State<_ShareAyahsSheet>
                                         AyahShareFormat.videoWithRecitation
                                     ? _selectedReciter
                                     : null,
+                                wallpaperAssetPath: _selectedWallpaperAsset,
+                                customImagePath: _customImagePath,
+                                burnMode: _burnMode,
+                                burnIntensity: _burnIntensity,
+                                aspectRatio: _aspectRatio,
+                                photoTextTone: _photoTextTone,
+                                hideAppReference: _hideAppReference,
+                                minimalLayout: _minimalCardLayout,
                               ),
                             ),
                             // Live preview of the gentle ambient golden light effect in Video mode
@@ -1385,6 +2364,14 @@ class _DecoratedAyahShareCard extends StatelessWidget {
   final MushafThemeData theme;
   final bool isIndoPak;
   final QuranReciter? reciter;
+  final String? wallpaperAssetPath;
+  final String? customImagePath;
+  final ShareCardBurnMode burnMode;
+  final double burnIntensity;
+  final ShareCardAspectRatio aspectRatio;
+  final SharePhotoTextTone photoTextTone;
+  final bool hideAppReference;
+  final bool minimalLayout;
 
   const _DecoratedAyahShareCard({
     required this.ayahs,
@@ -1395,13 +2382,144 @@ class _DecoratedAyahShareCard extends StatelessWidget {
     required this.theme,
     required this.isIndoPak,
     this.reciter,
+    this.wallpaperAssetPath,
+    this.customImagePath,
+    this.burnMode = ShareCardBurnMode.deepBurn,
+    this.burnIntensity = 0.56,
+    this.aspectRatio = ShareCardAspectRatio.auto,
+    this.photoTextTone = SharePhotoTextTone.ivoryWhite,
+    this.hideAppReference = false,
+    this.minimalLayout = false,
   });
+
+  bool get _hasPhotoBg => customImagePath != null || wallpaperAssetPath != null;
+
+  MushafThemeData _effectiveTheme() {
+    if (!_hasPhotoBg) return theme;
+    final Color inkColor = photoTextTone == SharePhotoTextTone.warmGold
+        ? const Color(0xFFFCE5B4)
+        : const Color(0xFFFFFDF7);
+    return MushafThemeData(
+      type: MushafThemeType.amoledDark,
+      name: 'Photo Burn',
+      arabicLabel: 'خلفية صورة',
+      icon: Icons.wallpaper_rounded,
+      brightness: Brightness.dark,
+      scaffoldBackground: Colors.transparent,
+      pageBackground: Colors.transparent,
+      pageOuterBorder: const Color(0xFFE0BC72).withValues(alpha: 0.72),
+      pageInnerBorder: const Color(0xFFE0BC72).withValues(alpha: 0.36),
+      glyphColor: inkColor,
+      secondaryTextColor: const Color(0xFFEAE1CE).withValues(alpha: 0.88),
+      ornamentPrimary: const Color(0xFFE6C378),
+      ornamentSecondary: const Color(0xFFA88948),
+      ornamentFill: Colors.black.withValues(alpha: 0.34),
+      ayahHighlightFill: const Color(0x38D4AF37),
+      ayahHighlightBorder: const Color(0xFFE6C378),
+      hudBackground: const Color(0xEE121212),
+      hudSurface: const Color(0xFF1E1E1E),
+      hudText: const Color(0xFFEDE6D8),
+      bookmarkRibbon: const Color(0xFFB8292F),
+    );
+  }
+
+  Widget _buildPhotoBackgroundWithBurn() {
+    Widget photoWidget = customImagePath != null
+        ? Image.file(
+            File(customImagePath!),
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+          )
+        : Image.asset(
+            wallpaperAssetPath!,
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+          );
+
+    // 1. Apply genuine color-burn / multiply dimming to preserve rich deep colors
+    //    while lowering highlights so white/gold Arabic calligraphy pops cleanly.
+    final burnAlpha = burnIntensity.clamp(0.25, 0.85);
+    if (burnMode == ShareCardBurnMode.deepBurn) {
+      // Color-burn layer deepens bright areas without washing out to flat gray
+      photoWidget = ColorFiltered(
+        colorFilter: ColorFilter.mode(
+          Color.fromRGBO(18, 22, 30, (burnAlpha * 0.65).clamp(0.15, 0.60)),
+          BlendMode.colorBurn,
+        ),
+        child: photoWidget,
+      );
+    } else if (burnMode == ShareCardBurnMode.warmAmber) {
+      photoWidget = ColorFiltered(
+        colorFilter: ColorFilter.mode(
+          Color.fromRGBO(54, 34, 12, (burnAlpha * 0.68).clamp(0.18, 0.62)),
+          BlendMode.colorBurn,
+        ),
+        child: photoWidget,
+      );
+    } else {
+      // Soft Frosted mode: gentle blur so busy photos never compete with Tashkeel
+      photoWidget = ImageFiltered(
+        imageFilter: ui.ImageFilter.blur(sigmaX: 4.5, sigmaY: 4.5),
+        child: photoWidget,
+      );
+    }
+
+    // 2. Smooth scrim + subtle radial vignette to anchor text contrast evenly
+    final Color scrimBase = switch (burnMode) {
+      ShareCardBurnMode.deepBurn => const Color(0xFF07090D),
+      ShareCardBurnMode.warmAmber => const Color(0xFF1A1006),
+      ShareCardBurnMode.softFrosted => const Color(0xFF090C11),
+    };
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        photoWidget,
+        // Even burn dimming veil
+        ColoredBox(
+          color: scrimBase.withValues(alpha: (burnAlpha * 0.78).clamp(0.22, 0.76)),
+        ),
+        // Soft cinematic radial vignette (darker edges, gentle spotlight behind text)
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: Alignment.center,
+              radius: 0.92,
+              colors: [
+                scrimBase.withValues(alpha: 0.06),
+                scrimBase.withValues(alpha: (burnAlpha * 0.52).clamp(0.18, 0.50)),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final effTheme = _effectiveTheme();
+    final hasPhoto = _hasPhotoBg;
     final first = ayahs.first;
     final showBasmala =
         first.surahId != 9 && !(first.surahId == 1 && first.ayahNumber == 1);
+
+    final List<Shadow>? textShadows = hasPhoto
+        ? [
+            Shadow(
+              color: Colors.black.withValues(alpha: 0.85),
+              blurRadius: 8,
+              offset: const Offset(0, 1.5),
+            ),
+            Shadow(
+              color: Colors.black.withValues(alpha: 0.45),
+              blurRadius: 2,
+              offset: const Offset(0, 0.5),
+            ),
+          ]
+        : null;
 
     final double fontSize = ayahs.length <= 2
         ? 25.0
@@ -1441,7 +2559,10 @@ class _DecoratedAyahShareCard extends StatelessWidget {
                   fontWeight: FontWeight.w400,
                   height: 1.75,
                   leadingDistribution: TextLeadingDistribution.even,
-                  color: isEndMarker ? theme.ornamentPrimary : theme.glyphColor,
+                  color: isEndMarker
+                      ? effTheme.ornamentPrimary
+                      : effTheme.glyphColor,
+                  shadows: textShadows,
                 ),
               ),
             ),
@@ -1459,7 +2580,8 @@ class _DecoratedAyahShareCard extends StatelessWidget {
                 fontFamily: 'IndoPak',
                 fontSize: fontSize,
                 height: 1.95,
-                color: theme.glyphColor,
+                color: effTheme.glyphColor,
+                shadows: textShadows,
               ),
             ),
           );
@@ -1470,8 +2592,9 @@ class _DecoratedAyahShareCard extends StatelessWidget {
                 fontFamily: 'IndoPak',
                 fontSize: fontSize * 0.90,
                 height: 1.95,
-                color: theme.ornamentPrimary,
+                color: effTheme.ornamentPrimary,
                 fontWeight: FontWeight.w800,
+                shadows: textShadows,
               ),
             ),
           );
@@ -1481,9 +2604,11 @@ class _DecoratedAyahShareCard extends StatelessWidget {
               text:
                   '${a.textUthmani.trim()} ﴿${ArabicUtils.toArabicDigits(a.ayahNumber)}﴾ ',
               style: TextStyle(
+                fontFamily: 'UthmanicHafs',
                 fontSize: fontSize,
                 height: 1.9,
-                color: theme.glyphColor,
+                color: effTheme.glyphColor,
+                shadows: textShadows,
               ),
             ),
           );
@@ -1491,21 +2616,15 @@ class _DecoratedAyahShareCard extends StatelessWidget {
       }
     }
 
-    return CustomPaint(
-      painter: _DecoratedShareCardPainter(
-        pageBackground: theme.pageBackground,
-        outerBorder: theme.pageOuterBorder,
-        innerBorder: theme.pageInnerBorder,
-        ornamentPrimary: theme.ornamentPrimary,
-        ornamentSecondary: theme.ornamentSecondary,
-        ornamentFill: theme.ornamentFill,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 22, 22, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+    final innerContent = Padding(
+      padding: minimalLayout
+          ? const EdgeInsets.fromLTRB(24, 34, 24, 26)
+          : const EdgeInsets.fromLTRB(22, 22, 22, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!minimalLayout) ...[
             // 1. Top Metadata Bar (Juz & Page on one side, Ayah Range on the other)
             Directionality(
               textDirection: TextDirection.rtl,
@@ -1517,17 +2636,19 @@ class _DecoratedAyahShareCard extends StatelessWidget {
                     Text(
                       juzAndPageLabel,
                       style: TextStyle(
-                        color: theme.secondaryTextColor,
+                        color: effTheme.secondaryTextColor,
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
+                        shadows: textShadows,
                       ),
                     ),
                     Text(
                       ayahRangeLabel,
                       style: TextStyle(
-                        color: theme.ornamentPrimary,
+                        color: effTheme.ornamentPrimary,
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
+                        shadows: textShadows,
                       ),
                     ),
                   ],
@@ -1543,7 +2664,7 @@ class _DecoratedAyahShareCard extends StatelessWidget {
                 surahId: first.surahId,
                 headerText: first.surahNameArabic,
                 surahInfo: surahInfo,
-                theme: theme,
+                theme: effTheme,
                 openingSpreadStyle: true,
               ),
             ),
@@ -1559,94 +2680,152 @@ class _DecoratedAyahShareCard extends StatelessWidget {
                     fontFamily: 'QPC1BSML',
                     fontSize: 28,
                     height: 1.05,
-                    color: theme.glyphColor,
+                    color: effTheme.glyphColor,
+                    shadows: textShadows,
                   ),
                 ),
               ),
             ],
 
             const SizedBox(height: 14),
+          ],
 
-            // 4. Illuminated Ayah(s) Text Body
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              child: Directionality(
-                textDirection: TextDirection.rtl,
-                child: allUseQcf4
-                    ? Wrap(
-                        direction: Axis.horizontal,
-                        textDirection: TextDirection.rtl,
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 0.0,
-                        runSpacing: 2.0,
-                        children: qcfGlyphWidgets,
-                      )
-                    : RichText(
-                        textDirection: TextDirection.rtl,
-                        textAlign: TextAlign.center,
-                        text: TextSpan(children: spans),
-                      ),
-              ),
+          // 4. Illuminated Ayah(s) Text Body
+          Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: minimalLayout ? 14 : 8,
             ),
-
-            // 5. Ornamental Reciter Badge (shown when sharing Video with Recitation)
-            if (reciter != null) ...[
-              const SizedBox(height: 10),
-              Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF2B8A62).withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: const Color(0xFF2B8A62),
-                      width: 1.2,
+            child: Directionality(
+              textDirection: TextDirection.rtl,
+              child: allUseQcf4
+                  ? Wrap(
+                      direction: Axis.horizontal,
+                      textDirection: TextDirection.rtl,
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 0.0,
+                      runSpacing: 2.0,
+                      children: qcfGlyphWidgets,
+                    )
+                  : RichText(
+                      textDirection: TextDirection.rtl,
+                      textAlign: TextAlign.center,
+                      text: TextSpan(children: spans),
                     ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.graphic_eq_rounded,
-                        size: 16,
-                        color: Color(0xFF2B8A62),
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          tr(
-                            'تلاوة: ${reciter!.arabicName}',
-                            'Recitation: ${reciter!.displayName}',
-                            'تلاوت: ${reciter!.arabicName}',
-                          ),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: theme.glyphColor,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ],
+            ),
+          ),
+
+          // 5. Ornamental Reciter Badge (shown when sharing Video with Recitation)
+          if (reciter != null) ...[
+            const SizedBox(height: 10),
+            Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: hasPhoto
+                      ? Colors.black.withValues(alpha: 0.44)
+                      : const Color(0xFF2B8A62).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: hasPhoto
+                        ? const Color(0xFF4ADE80).withValues(alpha: 0.78)
+                        : const Color(0xFF2B8A62),
+                    width: 1.2,
                   ),
                 ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.graphic_eq_rounded,
+                      size: 16,
+                      color: hasPhoto
+                          ? const Color(0xFF4ADE80)
+                          : const Color(0xFF2B8A62),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        tr(
+                          'تلاوة: ${reciter!.arabicName}',
+                          'Recitation: ${reciter!.displayName}',
+                          'تلاوت: ${reciter!.arabicName}',
+                        ),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: effTheme.glyphColor,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ],
+            ),
+          ],
 
-            const SizedBox(height: 12),
+          SizedBox(height: minimalLayout ? 18 : 12),
 
-            // 6. Ornamental Bottom Footer Cartouche with Surah, Ayah(s), Juz, and App Badge
+          // 6. Bottom Footer: Minimal Surah Name OR Full Metadata Cartouche
+          if (minimalLayout)
+            Column(
+              children: [
+                Center(
+                  child: Container(
+                    width: 48,
+                    height: 1.4,
+                    decoration: BoxDecoration(
+                      color: effTheme.ornamentPrimary.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(1),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  tr(
+                    'سورة $surahDisplayName',
+                    'Surah $surahDisplayName',
+                    'سورۃ $surahDisplayName',
+                  ),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: effTheme.ornamentPrimary,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.3,
+                    shadows: textShadows,
+                  ),
+                ),
+                if (!hideAppReference) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'مصحف الختمة • Khatma Mushaf',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: effTheme.secondaryTextColor.withValues(
+                        alpha: 0.82,
+                      ),
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      shadows: textShadows,
+                    ),
+                  ),
+                ],
+              ],
+            )
+          else
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               decoration: BoxDecoration(
-                color: theme.ornamentFill,
+                color: effTheme.ornamentFill,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: theme.ornamentPrimary.withValues(alpha: 0.65),
+                  color: effTheme.ornamentPrimary.withValues(alpha: 0.65),
                   width: 1.2,
                 ),
               ),
@@ -1656,25 +2835,80 @@ class _DecoratedAyahShareCard extends StatelessWidget {
                     '${tr('سورة $surahDisplayName', 'Surah $surahDisplayName', 'سورۃ $surahDisplayName')} • $ayahRangeLabel • $juzAndPageLabel',
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      color: theme.glyphColor,
+                      color: effTheme.glyphColor,
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'مصحف الختمة • Khatma Mushaf',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: theme.ornamentPrimary,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
+                  if (!hideAppReference) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      'مصحف الختمة • Khatma Mushaf',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: effTheme.ornamentPrimary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
+        ],
+      ),
+    );
+
+    Widget buildLayeredCard(Widget childContent) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: Stack(
+          children: [
+            if (hasPhoto)
+              Positioned.fill(child: _buildPhotoBackgroundWithBurn()),
+            Positioned.fill(
+              child: CustomPaint(
+                painter: _DecoratedShareCardPainter(
+                  pageBackground: effTheme.pageBackground,
+                  outerBorder: effTheme.pageOuterBorder,
+                  innerBorder: effTheme.pageInnerBorder,
+                  ornamentPrimary: effTheme.ornamentPrimary,
+                  ornamentSecondary: effTheme.ornamentSecondary,
+                  ornamentFill: effTheme.ornamentFill,
+                  transparentBackground: hasPhoto,
+                ),
+              ),
+            ),
+            childContent,
           ],
+        ),
+      );
+    }
+
+    if (aspectRatio == ShareCardAspectRatio.auto) {
+      return buildLayeredCard(innerContent);
+    }
+
+    final double targetRatio = aspectRatio == ShareCardAspectRatio.square
+        ? 1.0
+        : (9.0 / 16.0);
+
+    return AspectRatio(
+      aspectRatio: targetRatio,
+      child: buildLayeredCard(
+        LayoutBuilder(
+          builder: (context, constraints) {
+            return Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.center,
+                child: SizedBox(
+                  width: constraints.maxWidth,
+                  child: innerContent,
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -1688,6 +2922,7 @@ class _DecoratedShareCardPainter extends CustomPainter {
   final Color ornamentPrimary;
   final Color ornamentSecondary;
   final Color ornamentFill;
+  final bool transparentBackground;
 
   const _DecoratedShareCardPainter({
     required this.pageBackground,
@@ -1696,6 +2931,7 @@ class _DecoratedShareCardPainter extends CustomPainter {
     required this.ornamentPrimary,
     required this.ornamentSecondary,
     required this.ornamentFill,
+    this.transparentBackground = false,
   });
 
   @override
@@ -1706,11 +2942,13 @@ class _DecoratedShareCardPainter extends CustomPainter {
       const Radius.circular(18),
     );
 
-    // Background fill
-    final bgPaint = Paint()
-      ..color = pageBackground
-      ..style = PaintingStyle.fill;
-    canvas.drawRRect(bgRRect, bgPaint);
+    // Background fill (omitted when rendering over a photo background)
+    if (!transparentBackground) {
+      final bgPaint = Paint()
+        ..color = pageBackground
+        ..style = PaintingStyle.fill;
+      canvas.drawRRect(bgRRect, bgPaint);
+    }
 
     // Outer gold border
     final outerRect = fullRect.deflate(5.0);
@@ -1730,16 +2968,18 @@ class _DecoratedShareCardPainter extends CustomPainter {
       midRect,
       const Radius.circular(11),
     );
-    final bandPath = Path()
-      ..addRRect(outerRRect)
-      ..addRRect(midRRect)
-      ..fillType = PathFillType.evenOdd;
-    canvas.drawPath(
-      bandPath,
-      Paint()
-        ..color = ornamentFill
-        ..style = PaintingStyle.fill,
-    );
+    if (!transparentBackground) {
+      final bandPath = Path()
+        ..addRRect(outerRRect)
+        ..addRRect(midRRect)
+        ..fillType = PathFillType.evenOdd;
+      canvas.drawPath(
+        bandPath,
+        Paint()
+          ..color = ornamentFill
+          ..style = PaintingStyle.fill,
+      );
+    }
 
     // Inner double-rule border
     final innerPaint = Paint()
@@ -1763,7 +3003,9 @@ class _DecoratedShareCardPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.1;
     for (final c in corners) {
-      canvas.drawCircle(c, 4.2, Paint()..color = pageBackground);
+      if (!transparentBackground) {
+        canvas.drawCircle(c, 4.2, Paint()..color = pageBackground);
+      }
       canvas.drawCircle(c, 4.2, ringPaint);
       canvas.drawCircle(c, 2.2, dotPaint);
     }
@@ -1773,6 +3015,7 @@ class _DecoratedShareCardPainter extends CustomPainter {
   bool shouldRepaint(covariant _DecoratedShareCardPainter oldDelegate) {
     return oldDelegate.pageBackground != pageBackground ||
         oldDelegate.outerBorder != outerBorder ||
-        oldDelegate.ornamentPrimary != ornamentPrimary;
+        oldDelegate.ornamentPrimary != ornamentPrimary ||
+        oldDelegate.transparentBackground != transparentBackground;
   }
 }

@@ -204,20 +204,10 @@ class _ReaderHudOverlayState extends State<ReaderHudOverlay> {
                               onTap: widget.onOpenBookmarks,
                             ),
                             _HudIconButton(
-                              icon: Icons.tune_rounded,
-                              tooltip: tr('إعدادات الخط والعرض', 'Settings'),
+                              icon: Icons.settings_rounded,
+                              tooltip: tr('الإعدادات', 'Settings', 'ترتیبات'),
                               theme: theme,
                               onTap: widget.onOpenSettings,
-                            ),
-                            _HudIconButton(
-                              icon: Icons.help_outline_rounded,
-                              tooltip: tr(
-                                'شرح التطبيق (فيديو)',
-                                'Help (Video Tutorial)',
-                                'مدد (ویڈیو گائیڈ)',
-                              ),
-                              theme: theme,
-                              onTap: () => widget.controller.openHelpVideo(),
                             ),
                           ],
                         ),

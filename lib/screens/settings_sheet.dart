@@ -4,13 +4,63 @@ import '../l10n/l10n.dart';
 import '../services/quran_audio_service.dart';
 import '../state/mushaf_controller.dart';
 import '../theme/mushaf_theme.dart';
+import '../widgets/tajweed_legend_sheet.dart';
 import 'khatma_share_cards.dart';
 import 'onboarding_screen.dart';
 
-class SettingsSheet extends StatelessWidget {
+enum _SettingsSubPage {
+  hub,
+  displayAndScript,
+  audioAndRecitation,
+  readingAndHighlights,
+  aboutAndShare,
+}
+
+class SettingsSheet extends StatefulWidget {
   final MushafController controller;
 
   const SettingsSheet({super.key, required this.controller});
+
+  @override
+  State<SettingsSheet> createState() => _SettingsSheetState();
+}
+
+class _SettingsSheetState extends State<SettingsSheet> {
+  _SettingsSubPage _page = _SettingsSubPage.hub;
+
+  MushafController get controller => widget.controller;
+
+  String _titleFor(_SettingsSubPage page) => switch (page) {
+    _SettingsSubPage.hub => tr('الإعدادات', 'Settings', 'ترتیبات'),
+    _SettingsSubPage.displayAndScript => tr(
+      'المظهر والخط والتجويد',
+      'Display, Script & Tajweed',
+      'ظاہری شکل، خط اور تجوید',
+    ),
+    _SettingsSubPage.audioAndRecitation => tr(
+      'الصوت والتلاوة',
+      'Audio & Recitation',
+      'آواز اور تلاوت',
+    ),
+    _SettingsSubPage.readingAndHighlights => tr(
+      'التصفح وتمييز الآيات',
+      'Reading & Highlights',
+      'مطالعہ اور رنگ',
+    ),
+    _SettingsSubPage.aboutAndShare => tr(
+      'عن التطبيق والمشاركة',
+      'About & Share',
+      'ایپ کے بارے میں اور شیئر',
+    ),
+  };
+
+  IconData _iconFor(_SettingsSubPage page) => switch (page) {
+    _SettingsSubPage.hub => Icons.settings_rounded,
+    _SettingsSubPage.displayAndScript => Icons.auto_stories_rounded,
+    _SettingsSubPage.audioAndRecitation => Icons.record_voice_over_rounded,
+    _SettingsSubPage.readingAndHighlights => Icons.chrome_reader_mode_rounded,
+    _SettingsSubPage.aboutAndShare => Icons.verified_rounded,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -18,7 +68,7 @@ class SettingsSheet extends StatelessWidget {
       listenable: controller,
       builder: (context, _) {
         final theme = controller.theme;
-        final currentScaleMode = controller.fontScaleMode;
+        final isHub = _page == _SettingsSubPage.hub;
 
         return Directionality(
           textDirection: L10n.dir,
@@ -48,30 +98,39 @@ class SettingsSheet extends StatelessWidget {
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.tune_rounded,
+                        if (!isHub)
+                          IconButton(
+                            tooltip: tr('رجوع', 'Back', 'واپس'),
+                            icon: Icon(
+                              Icons.arrow_back_ios_rounded,
+                              size: 19,
                               color: theme.ornamentPrimary,
-                              size: 22,
                             ),
-                            const SizedBox(width: 8),
-                            Text(
-                              tr(
-                                'إعدادات العرض والقراءة',
-                                'Display & Reading Settings',
-                              ),
-                              style: TextStyle(
-                                color: theme.glyphColor,
-                                fontSize: 18,
-                                fontWeight: FontWeight.w800,
-                              ),
+                            onPressed: () =>
+                                setState(() => _page = _SettingsSubPage.hub),
+                          )
+                        else
+                          const SizedBox(width: 6),
+                        Icon(
+                          _iconFor(_page),
+                          color: theme.ornamentPrimary,
+                          size: 22,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _titleFor(_page),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: theme.glyphColor,
+                              fontSize: 17.5,
+                              fontWeight: FontWeight.w800,
                             ),
-                          ],
+                          ),
                         ),
                         IconButton(
                           icon: Icon(
@@ -88,1086 +147,22 @@ class SettingsSheet extends StatelessWidget {
                     color: theme.pageInnerBorder.withValues(alpha: 0.5),
                   ),
                   Flexible(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          // Section 0: App Language (Arabic / English)
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.language_rounded,
-                                color: theme.ornamentPrimary,
-                                size: 20,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                tr('لغة التطبيق', 'App Language'),
-                                style: TextStyle(
-                                  color: theme.glyphColor,
-                                  fontSize: 15.5,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              for (final lang in [
-                                (
-                                  val: AppLanguage.arabic,
-                                  label: 'العربية',
-                                  sub: 'Arabic',
-                                ),
-                                (
-                                  val: AppLanguage.english,
-                                  label: 'English',
-                                  sub: 'الإنجليزية',
-                                ),
-                                (
-                                  val: AppLanguage.urdu,
-                                  label: 'اردو',
-                                  sub: 'Urdu',
-                                ),
-                              ])
-                                Expanded(
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4.0,
-                                    ),
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(14),
-                                      onTap: () =>
-                                          controller.setLanguage(lang.val),
-                                      child: AnimatedContainer(
-                                        duration: const Duration(
-                                          milliseconds: 180,
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                          vertical: 12,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: controller.language == lang.val
-                                              ? theme.ornamentPrimary
-                                                    .withValues(alpha: 0.16)
-                                              : theme.ornamentFill,
-                                          borderRadius: BorderRadius.circular(
-                                            14,
-                                          ),
-                                          border: Border.all(
-                                            color:
-                                                controller.language == lang.val
-                                                ? theme.ornamentPrimary
-                                                : theme.pageInnerBorder,
-                                            width:
-                                                controller.language == lang.val
-                                                ? 2.0
-                                                : 1.0,
-                                          ),
-                                        ),
-                                        child: Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            Icon(
-                                              controller.language == lang.val
-                                                  ? Icons.check_circle_rounded
-                                                  : Icons
-                                                        .radio_button_off_rounded,
-                                              size: 19,
-                                              color:
-                                                  controller.language ==
-                                                      lang.val
-                                                  ? theme.ornamentPrimary
-                                                  : theme.secondaryTextColor,
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Text(
-                                              lang.label,
-                                              style: TextStyle(
-                                                color: theme.glyphColor,
-                                                fontSize: 14.5,
-                                                fontWeight: FontWeight.w800,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 18),
-                          // Mushaf Script Style (Madinah Uthmani vs Indo-Pak Nastaleeq)
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.menu_book_rounded,
-                                color: theme.ornamentPrimary,
-                                size: 20,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                tr('خط المصحف', 'Mushaf Script', 'رسم الخط'),
-                                style: TextStyle(
-                                  color: theme.glyphColor,
-                                  fontSize: 15.5,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              for (final scr in [
-                                (
-                                  val: MushafScript.uthmani,
-                                  label: tr(
-                                    'رسم المدينة',
-                                    'Madinah Uthmani',
-                                    'عثمانی رسم الخط',
-                                  ),
-                                ),
-                                (
-                                  val: MushafScript.indoPak,
-                                  label: tr(
-                                    'نستعلیق (برصغیر)',
-                                    'Indo-Pak',
-                                    'نستعلیق (برصغیر)',
-                                  ),
-                                ),
-                              ])
-                                Expanded(
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4.0,
-                                    ),
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(14),
-                                      onTap: () =>
-                                          controller.setMushafScript(scr.val),
-                                      child: AnimatedContainer(
-                                        duration: const Duration(
-                                          milliseconds: 180,
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 12,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color:
-                                              controller.mushafScript == scr.val
-                                              ? theme.ornamentPrimary
-                                                    .withValues(alpha: 0.16)
-                                              : theme.ornamentFill,
-                                          borderRadius: BorderRadius.circular(
-                                            14,
-                                          ),
-                                          border: Border.all(
-                                            color:
-                                                controller.mushafScript ==
-                                                    scr.val
-                                                ? theme.ornamentPrimary
-                                                : theme.pageInnerBorder,
-                                            width:
-                                                controller.mushafScript ==
-                                                    scr.val
-                                                ? 2.0
-                                                : 1.0,
-                                          ),
-                                        ),
-                                        child: Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            Icon(
-                                              controller.mushafScript == scr.val
-                                                  ? Icons.check_circle_rounded
-                                                  : Icons
-                                                        .radio_button_off_rounded,
-                                              size: 18,
-                                              color:
-                                                  controller.mushafScript ==
-                                                      scr.val
-                                                  ? theme.ornamentPrimary
-                                                  : theme.secondaryTextColor,
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Flexible(
-                                              child: Text(
-                                                scr.label,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  color: theme.glyphColor,
-                                                  fontSize: 13.5,
-                                                  fontWeight: FontWeight.w800,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 18),
-                          // Section 1: Font Size & Zoom Mode
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                tr(
-                                  'حجم الخط وطريقة التكبير',
-                                  'Font Size & Zoom Mode',
-                                ),
-                                style: TextStyle(
-                                  color: theme.glyphColor,
-                                  fontSize: 15.5,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: theme.ornamentPrimary.withValues(
-                                    alpha: 0.14,
-                                  ),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  tr(
-                                    'التزام تام بـ ١٥ سطراً',
-                                    'Strict 15-line layout',
-                                  ),
-                                  style: TextStyle(
-                                    color: theme.ornamentPrimary,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            tr(
-                              'جميع الخيارات تحافظ على تنسيق مصحف المدينة النبوية (١٥ سطراً في كل صفحة دون تغيير مواضع الكلمات).',
-                              'All options preserve the exact 15-line Madinah Mushaf page and line layout.',
-                            ),
-                            style: TextStyle(
-                              color: theme.secondaryTextColor,
-                              fontSize: 12.5,
-                              height: 1.4,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          ...MushafFontScaleMode.values.map((mode) {
-                            final isSelected = mode == currentScaleMode;
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 10.0),
-                              child: _FontScaleOptionCard(
-                                mode: mode,
-                                isSelected: isSelected,
-                                theme: theme,
-                                onTap: () => controller.setFontScaleMode(mode),
-                              ),
-                            );
-                          }),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: theme.ornamentFill,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: theme.pageInnerBorder),
-                            ),
-                            child: SwitchListTile.adaptive(
-                              contentPadding: EdgeInsets.zero,
-                              activeThumbColor: theme.ornamentPrimary,
-                              secondary: Icon(
-                                Icons.format_bold_rounded,
-                                color: theme.ornamentPrimary,
-                              ),
-                              value: controller.boldQuranFont,
-                              onChanged: controller.setBoldQuranFont,
-                              title: Text(
-                                tr(
-                                  'خط المصحف عريض',
-                                  'Bold Mushaf font',
-                                  'مصحف کا موٹا خط',
-                                ),
-                                style: TextStyle(
-                                  color: theme.glyphColor,
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: Text(
-                                tr(
-                                  'جعل حروف المصحف أكثر سُمكاً ووضوحاً أثناء القراءة',
-                                  'Make Quranic calligraphy bolder for easier reading',
-                                  'آسان قراءت کے لیے قرآن کے حروف کو زیادہ موٹا اور واضح بنائیں',
-                                ),
-                                style: TextStyle(
-                                  color: theme.secondaryTextColor,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: theme.ornamentFill,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: theme.pageInnerBorder),
-                            ),
-                            child: SwitchListTile.adaptive(
-                              contentPadding: EdgeInsets.zero,
-                              activeThumbColor: theme.ornamentPrimary,
-                              secondary: Icon(
-                                Icons.crop_portrait_rounded,
-                                color: theme.ornamentPrimary,
-                              ),
-                              value: controller.showPageBorder,
-                              onChanged: controller.setShowPageBorder,
-                              title: Text(
-                                tr(
-                                  'إطار رفيع حول الصفحة',
-                                  'Thin border around page',
-                                  'صفحے کے گرد باریک حاشیہ',
-                                ),
-                                style: TextStyle(
-                                  color: theme.glyphColor,
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: Text(
-                                tr(
-                                  'إظهار إطار مزخرف رفيع حول صفحات المصحف',
-                                  'Show a thin ornamental border around Mushaf pages',
-                                  'مصحف کے صفحات کے گرد باریک مزین حاشیہ دکھائیں',
-                                ),
-                                style: TextStyle(
-                                  color: theme.secondaryTextColor,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                          ),
-
-                          const SizedBox(height: 14),
-                          // Section 2: Reading Theme
-                          Text(
-                            tr('مظهر الصفحة (الألوان)', 'Page Theme (Colors)'),
-                            style: TextStyle(
-                              color: theme.glyphColor,
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: MushafThemeData.all
-                                .map((themeOption) {
-                                  final isSelected =
-                                      themeOption.type == theme.type;
-                                  return Expanded(
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 4.0,
-                                      ),
-                                      child: InkWell(
-                                        borderRadius: BorderRadius.circular(14),
-                                        onTap: () => controller.setTheme(
-                                          themeOption.type,
-                                        ),
-                                        child: AnimatedContainer(
-                                          duration: const Duration(
-                                            milliseconds: 180,
-                                          ),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 12,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: themeOption.pageBackground,
-                                            borderRadius: BorderRadius.circular(
-                                              14,
-                                            ),
-                                            border: Border.all(
-                                              color: isSelected
-                                                  ? theme.ornamentPrimary
-                                                  : theme.pageInnerBorder,
-                                              width: isSelected ? 2.2 : 1.0,
-                                            ),
-                                            boxShadow: isSelected
-                                                ? [
-                                                    BoxShadow(
-                                                      color: theme
-                                                          .ornamentPrimary
-                                                          .withValues(
-                                                            alpha: 0.20,
-                                                          ),
-                                                      blurRadius: 8,
-                                                      offset: const Offset(
-                                                        0,
-                                                        2,
-                                                      ),
-                                                    ),
-                                                  ]
-                                                : null,
-                                          ),
-                                          child: Column(
-                                            children: [
-                                              Row(
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.center,
-                                                children: [
-                                                  Icon(
-                                                    isSelected
-                                                        ? Icons
-                                                              .check_circle_rounded
-                                                        : themeOption.icon,
-                                                    size: 18,
-                                                    color: themeOption
-                                                        .ornamentPrimary,
-                                                  ),
-                                                  const SizedBox(width: 5),
-                                                  Text(
-                                                    'أ ب ج',
-                                                    style: TextStyle(
-                                                      color: themeOption
-                                                          .glyphColor,
-                                                      fontSize: 14,
-                                                      fontWeight:
-                                                          FontWeight.w800,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                              const SizedBox(height: 6),
-                                              Text(
-                                                tr(
-                                                  themeOption.arabicLabel,
-                                                  themeOption.name,
-                                                ),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  color: themeOption.glyphColor,
-                                                  fontSize: 12.5,
-                                                  fontWeight: isSelected
-                                                      ? FontWeight.w800
-                                                      : FontWeight.w600,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                })
-                                .toList(growable: false),
-                          ),
-
-                          const SizedBox(height: 18),
-                          // Section 3: Word Pronunciation & Ayah Recitation Settings
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.record_voice_over_rounded,
-                                color: theme.ornamentPrimary,
-                                size: 20,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                tr(
-                                  'نطق الكلمات وتلاوة الآيات',
-                                  'Word Pronunciation & Ayah Recitation',
-                                ),
-                                style: TextStyle(
-                                  color: theme.glyphColor,
-                                  fontSize: 15.5,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: theme.ornamentFill,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: theme.pageInnerBorder),
-                            ),
-                            child: Column(
-                              children: [
-                                SwitchListTile.adaptive(
-                                  contentPadding: EdgeInsets.zero,
-                                  activeThumbColor: theme.ornamentPrimary,
-                                  value: controller
-                                      .enableSingleTapWordPronunciation,
-                                  onChanged: controller
-                                      .setEnableSingleTapWordPronunciation,
-                                  title: Text(
-                                    tr(
-                                      'نطق الكلمة عند النقر المزدوج',
-                                      'Pronounce word on double-tap',
-                                      'ڈبل ٹیپ پر لفظ کا تلفظ',
-                                    ),
-                                    style: TextStyle(
-                                      color: theme.glyphColor,
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    tr(
-                                      'النقر مرتين على أي كلمة في المصحف ينطقها فوراً (واللمسة الواحدة تُظهر/تُخفي القوائم، والضغط المطوّل لخيارات الآية)',
-                                      'Double-tap any word to hear it immediately (single tap toggles menus; long-press opens ayah options)',
-                                      'کسی بھی لفظ پر دو بار ٹیپ کرنے سے فوراً تلفظ سنائی دے گا (ایک ٹیپ سے مینو کھلے/بند ہو گا، اور دبا کر رکھنے سے آیت کے اختیارات کھلیں گے)',
-                                    ),
-                                    style: TextStyle(
-                                      color: theme.secondaryTextColor,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ),
-                                Divider(
-                                  height: 1,
-                                  color: theme.pageInnerBorder.withValues(
-                                    alpha: 0.6,
-                                  ),
-                                ),
-                                SwitchListTile.adaptive(
-                                  contentPadding: EdgeInsets.zero,
-                                  activeThumbColor: const Color(0xFF2B8A62),
-                                  value: controller.autoPlayAyahAfterWord,
-                                  onChanged:
-                                      controller.setAutoPlayAyahAfterWord,
-                                  title: Text(
-                                    tr(
-                                      'تلاوة الآية كاملة بعد نطق الكلمة',
-                                      'Auto-recite full ayah after word',
-                                    ),
-                                    style: TextStyle(
-                                      color: theme.glyphColor,
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    tr(
-                                      'تشغيل تلاوة الآية الكاملة تلقائياً فور انتهاء نطق الكلمة (أو عند لمس رقم الآية ﴿١﴾)',
-                                      'Automatically play the full ayah after pronouncing a word (or tap the ayah number)',
-                                    ),
-                                    style: TextStyle(
-                                      color: theme.secondaryTextColor,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Container(
-                            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                            decoration: BoxDecoration(
-                              color: theme.ornamentFill,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: theme.pageInnerBorder),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  tr(
-                                    'قارئ تلاوة الآية الكاملة:',
-                                    'Full Ayah Reciter:',
-                                  ),
-                                  style: TextStyle(
-                                    color: theme.glyphColor,
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: QuranReciter.values
-                                      .map((reciter) {
-                                        final isSelected =
-                                            controller.selectedReciter ==
-                                            reciter;
-                                        return ChoiceChip(
-                                          label: Text(
-                                            reciter.shortDisplayName,
-                                            style: TextStyle(
-                                              color: isSelected
-                                                  ? Colors.white
-                                                  : theme.glyphColor,
-                                              fontSize: 12.5,
-                                              fontWeight: isSelected
-                                                  ? FontWeight.w800
-                                                  : FontWeight.w600,
-                                            ),
-                                          ),
-                                          selected: isSelected,
-                                          selectedColor: theme.ornamentPrimary,
-                                          backgroundColor: theme.pageBackground,
-                                          checkmarkColor: Colors.white,
-                                          side: BorderSide(
-                                            color: isSelected
-                                                ? theme.ornamentPrimary
-                                                : theme.pageInnerBorder,
-                                          ),
-                                          onSelected: (_) => controller
-                                              .setSelectedReciter(reciter),
-                                        );
-                                      })
-                                      .toList(growable: false),
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          const SizedBox(height: 18),
-                          // Saved Ayah Highlight Color Picker
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.palette_outlined,
-                                color: theme.ornamentPrimary,
-                                size: 20,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                tr(
-                                  'لون تمييز الآيات المحفوظة',
-                                  'Saved Ayah Highlight Color',
-                                ),
-                                style: TextStyle(
-                                  color: theme.glyphColor,
-                                  fontSize: 15.5,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: theme.ornamentFill,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: theme.pageInnerBorder),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Wrap(
-                                  spacing: 10,
-                                  runSpacing: 10,
-                                  children: List.generate(
-                                    MushafController
-                                        .savedHighlightPalette
-                                        .length,
-                                    (idx) {
-                                      final item = MushafController
-                                          .savedHighlightPalette[idx];
-                                      final isSel =
-                                          controller.savedHighlightIndex == idx;
-                                      return GestureDetector(
-                                        onTap: () => controller
-                                            .setSavedHighlightIndex(idx),
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            AnimatedContainer(
-                                              duration: const Duration(
-                                                milliseconds: 160,
-                                              ),
-                                              width: 36,
-                                              height: 36,
-                                              decoration: BoxDecoration(
-                                                color: item.color,
-                                                shape: BoxShape.circle,
-                                                border: Border.all(
-                                                  color: isSel
-                                                      ? theme.glyphColor
-                                                      : Colors.white.withValues(
-                                                          alpha: 0.7,
-                                                        ),
-                                                  width: isSel ? 2.6 : 1.4,
-                                                ),
-                                              ),
-                                              child: isSel
-                                                  ? const Icon(
-                                                      Icons.check_rounded,
-                                                      color: Colors.white,
-                                                      size: 20,
-                                                    )
-                                                  : null,
-                                            ),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              tr(item.ar, item.en),
-                                              style: TextStyle(
-                                                color: isSel
-                                                    ? theme.glyphColor
-                                                    : theme.secondaryTextColor,
-                                                fontSize: 11,
-                                                fontWeight: isSel
-                                                    ? FontWeight.w800
-                                                    : FontWeight.w600,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                Container(
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: controller.savedAyahHighlightColor
-                                        .withValues(alpha: 0.28),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Text(
-                                    tr(
-                                      'معاينة: هكذا سيظهر تمييز الآية المحفوظة في الصفحة',
-                                      'Preview: Saved ayah highlight on the Mushaf page',
-                                    ),
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: theme.glyphColor,
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          // Section 4: Keep Screen Awake toggle
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: theme.ornamentFill,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: theme.pageInnerBorder),
-                            ),
-                            child: SwitchListTile.adaptive(
-                              contentPadding: EdgeInsets.zero,
-                              activeThumbColor: theme.ornamentPrimary,
-                              value: controller.keepScreenAwake,
-                              onChanged: controller.setKeepScreenAwake,
-                              title: Text(
-                                tr(
-                                  'إبقاء الشاشة مضاءة أثناء القراءة',
-                                  'Keep screen awake while reading',
-                                ),
-                                style: TextStyle(
-                                  color: theme.glyphColor,
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: Text(
-                                tr(
-                                  'منع قفل الشاشة التلقائي أثناء تصفح المصحف',
-                                  'Prevent auto-lock while reading the Mushaf',
-                                ),
-                                style: TextStyle(
-                                  color: theme.secondaryTextColor,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          // Section 5: Vertical page scrolling (snap always on) & landscape orientation
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: theme.ornamentFill,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: theme.pageInnerBorder),
-                            ),
-                            child: Column(
-                              children: [
-                                SwitchListTile.adaptive(
-                                  contentPadding: EdgeInsets.zero,
-                                  activeThumbColor: theme.ornamentPrimary,
-                                  secondary: Icon(
-                                    Icons.swap_vert_rounded,
-                                    color: theme.ornamentPrimary,
-                                  ),
-                                  value: controller.verticalScroll,
-                                  onChanged: controller.setVerticalScroll,
-                                  title: Text(
-                                    tr(
-                                      'التمرير العمودي للصفحات',
-                                      'Vertical page scrolling',
-                                      'صفحات کی عمودی اسکرولنگ',
-                                    ),
-                                    style: TextStyle(
-                                      color: theme.glyphColor,
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    tr(
-                                      'تمرير عمودي سلس بدلاً من قلب الصفحات جانبياً',
-                                      'Smooth vertical scrolling instead of flipping pages sideways',
-                                      'صفحات پلٹنے کے بجائے ہموار عمودی اسکرولنگ',
-                                    ),
-                                    style: TextStyle(
-                                      color: theme.secondaryTextColor,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ),
-                                Divider(
-                                  height: 1,
-                                  color: theme.pageInnerBorder,
-                                ),
-                                SwitchListTile.adaptive(
-                                  contentPadding: EdgeInsets.zero,
-                                  activeThumbColor: theme.ornamentPrimary,
-                                  secondary: Icon(
-                                    Icons.screen_rotation_rounded,
-                                    color: theme.ornamentPrimary,
-                                  ),
-                                  value: controller.allowLandscape,
-                                  onChanged: controller.setAllowLandscape,
-                                  title: Text(
-                                    tr(
-                                      'العرض الأفقي عند تدوير الهاتف',
-                                      'Landscape view when rotated',
-                                      'فون گھمانے پر افقی منظر',
-                                    ),
-                                    style: TextStyle(
-                                      color: theme.glyphColor,
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    tr(
-                                      'عرض الصفحة بكامل عرض الشاشة عند إمالة الهاتف',
-                                      'Show the page across the full screen width when the phone is turned sideways',
-                                      'فون کو ترچھا کرنے پر صفحہ پوری چوڑائی میں دکھائیں',
-                                    ),
-                                    style: TextStyle(
-                                      color: theme.secondaryTextColor,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          // Section 6: Share App & Rate App Buttons
-                          Row(
-                            children: [
-                              Expanded(
-                                child: ElevatedButton.icon(
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: theme.ornamentPrimary,
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 13,
-                                      horizontal: 12,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                  ),
-                                  onPressed: () => controller.shareApp(),
-                                  icon: const Icon(
-                                    Icons.ios_share_rounded,
-                                    size: 19,
-                                  ),
-                                  label: Text(
-                                    tr(
-                                      'مشاركة التطبيق',
-                                      'Share This App',
-                                      'ایپ شیئر کریں',
-                                    ),
-                                    style: const TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: OutlinedButton.icon(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: theme.ornamentPrimary,
-                                    backgroundColor: theme.ornamentPrimary
-                                        .withValues(alpha: 0.08),
-                                    side: BorderSide(
-                                      color: theme.ornamentPrimary,
-                                      width: 1.4,
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 13,
-                                      horizontal: 12,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                  ),
-                                  onPressed: () => showRateAppDialog(
-                                    context,
-                                    controller: controller,
-                                  ),
-                                  icon: const Icon(
-                                    Icons.star_rounded,
-                                    size: 20,
-                                    color: Color(0xFFD9A441),
-                                  ),
-                                  label: Text(
-                                    tr(
-                                      'تقييم التطبيق',
-                                      'Rate This App',
-                                      'ایپ کی درجہ بندی',
-                                    ),
-                                    style: TextStyle(
-                                      color: theme.glyphColor,
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          // Section 7: Video Help Button (YouTube)
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: theme.ornamentPrimary,
-                              backgroundColor: theme.ornamentPrimary.withValues(
-                                alpha: 0.08,
-                              ),
-                              side: BorderSide(
-                                color: theme.ornamentPrimary,
-                                width: 1.5,
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 14,
-                                horizontal: 16,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                            ),
-                            onPressed: () => controller.openHelpVideo(),
-                            icon: const Icon(
-                              Icons.play_circle_fill_rounded,
-                              size: 22,
-                            ),
-                            label: Text(
-                              tr(
-                                'مساعدة وشرح استخدام التطبيق (فيديو يوتيوب)',
-                                'Help & App Tutorial (YouTube Video)',
-                                'مدد اور ایپ کے استعمال کی ویڈیو (یوٹیوب)',
-                              ),
-                              style: const TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: theme.secondaryTextColor,
-                              backgroundColor: theme.ornamentFill,
-                              side: BorderSide(
-                                color: theme.pageInnerBorder,
-                                width: 1.2,
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 12,
-                                horizontal: 16,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                            ),
-                            onPressed: () {
-                              Navigator.of(context).pop();
-                              showOnboardingIntro(
-                                context,
-                                controller: controller,
-                              );
-                            },
-                            icon: Icon(
-                              Icons.auto_stories_rounded,
-                              size: 20,
-                              color: theme.ornamentPrimary,
-                            ),
-                            label: Text(
-                              tr(
-                                'عرض المقدمة التعريفية للتطبيق',
-                                'View App Welcome Introduction',
-                                'ایپ کا تعارفی پیغام دوبارہ دیکھیں',
-                              ),
-                              style: TextStyle(
-                                color: theme.glyphColor,
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ],
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      child: SingleChildScrollView(
+                        key: ValueKey<_SettingsSubPage>(_page),
+                        padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
+                        child: switch (_page) {
+                          _SettingsSubPage.hub => _buildHub(context, theme),
+                          _SettingsSubPage.displayAndScript =>
+                            _buildDisplayAndScriptPage(context, theme),
+                          _SettingsSubPage.audioAndRecitation =>
+                            _buildAudioAndRecitationPage(theme),
+                          _SettingsSubPage.readingAndHighlights =>
+                            _buildReadingAndHighlightsPage(theme),
+                          _SettingsSubPage.aboutAndShare =>
+                            _buildAboutAndSharePage(context, theme),
+                        },
                       ),
                     ),
                   ),
@@ -1177,6 +172,1415 @@ class SettingsSheet extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  // -------------------- SETTINGS HUB --------------------
+
+  Widget _buildHub(BuildContext context, MushafThemeData theme) {
+    final scriptLabel = controller.isIndoPakScript
+        ? tr('نستعليق', 'Indo-Pak', 'نستعلیق')
+        : tr('رسم المدينة', 'Madinah Uthmani', 'عثمانی');
+    final tajweedPart = controller.tajweedColorsEnabled
+        ? ' • ${tr('التجويد الملون', 'Tajweed Colors', 'رنگین تجوید')}'
+        : '';
+
+    final scrollLabel = controller.verticalScroll
+        ? tr('تمرير عمودي', 'Vertical scroll', 'عمودی اسکرول')
+        : tr('قلب الصفحات', 'Side flip', 'صفحات پلٹنا');
+    final colorItem =
+        MushafController.savedHighlightPalette[controller.savedHighlightIndex];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Top-level App Language selector (always visible so users can switch languages immediately)
+        Container(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+          decoration: BoxDecoration(
+            color: theme.ornamentFill,
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(color: theme.pageInnerBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.language_rounded,
+                    color: theme.ornamentPrimary,
+                    size: 19,
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    tr(
+                      'لغة التطبيق • Language',
+                      'App Language • اللغة',
+                      'ایپ کی زبان • Language',
+                    ),
+                    style: TextStyle(
+                      color: theme.glyphColor,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 9),
+              Row(
+                children: [
+                  for (final lang in [
+                    (val: AppLanguage.arabic, label: 'العربية'),
+                    (val: AppLanguage.english, label: 'English'),
+                    (val: AppLanguage.urdu, label: 'اردو'),
+                  ])
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3.5),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(11),
+                          onTap: () => controller.setLanguage(lang.val),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 170),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 9,
+                            ),
+                            decoration: BoxDecoration(
+                              color: controller.language == lang.val
+                                  ? theme.ornamentPrimary
+                                  : theme.pageBackground,
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(
+                                color: controller.language == lang.val
+                                    ? theme.ornamentPrimary
+                                    : theme.pageInnerBorder,
+                                width: controller.language == lang.val
+                                    ? 1.8
+                                    : 1.0,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (controller.language == lang.val) ...[
+                                  const Icon(
+                                    Icons.check_rounded,
+                                    size: 15,
+                                    color: Colors.white,
+                                  ),
+                                  const SizedBox(width: 4),
+                                ],
+                                Flexible(
+                                  child: Text(
+                                    lang.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: controller.language == lang.val
+                                          ? Colors.white
+                                          : theme.glyphColor,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _SettingsHubTile(
+          icon: Icons.auto_stories_rounded,
+          title: tr(
+            'المظهر والخط والتجويد',
+            'Display, Script & Tajweed',
+            'ظاہری شکل، خط اور تجوید',
+          ),
+          subtitle:
+              '$scriptLabel$tajweedPart • ${tr(theme.arabicLabel, theme.name)}',
+          theme: theme,
+          onTap: () =>
+              setState(() => _page = _SettingsSubPage.displayAndScript),
+        ),
+        const SizedBox(height: 10),
+        _SettingsHubTile(
+          icon: Icons.record_voice_over_rounded,
+          title: tr('الصوت والتلاوة', 'Audio & Recitation', 'آواز اور تلاوت'),
+          subtitle:
+              '${controller.selectedReciter.shortDisplayName} • ${controller.enableSingleTapWordPronunciation ? tr('نطق الكلمات مفعّل', 'Word audio on', 'لفظ کا تلفظ آن') : tr('نطق الكلمات متوقف', 'Word audio off', 'لفظ کا تلفظ آف')}',
+          theme: theme,
+          onTap: () =>
+              setState(() => _page = _SettingsSubPage.audioAndRecitation),
+        ),
+        const SizedBox(height: 10),
+        _SettingsHubTile(
+          icon: Icons.chrome_reader_mode_rounded,
+          title: tr(
+            'التصفح وتمييز الآيات',
+            'Reading & Highlights',
+            'مطالعہ اور رنگ',
+          ),
+          subtitle:
+              '$scrollLabel • ${tr('لون الحفظ الجديد: ${colorItem.ar}', 'New bookmark color: ${colorItem.en}', 'نئے نشان کا رنگ: ${colorItem.ar}')}',
+          trailingDotColor: colorItem.color,
+          theme: theme,
+          onTap: () =>
+              setState(() => _page = _SettingsSubPage.readingAndHighlights),
+        ),
+        const SizedBox(height: 10),
+        _SettingsHubTile(
+          icon: Icons.verified_rounded,
+          title: tr(
+            'عن التطبيق وتوثيق المصحف',
+            'About & Mushaf Authenticity',
+            'ایپ اور مصحف کی توثیق',
+          ),
+          subtitle: tr(
+            'مصحف المدينة النبوية ١٤٤١هـ • مجاني وبدون إعلانات',
+            'Reviewed 1441H Madinah Mushaf • Free & Ad-Free',
+            'مستند مدینہ مصحف ١٤٤١ھ • مفت اور بغیر اشتہارات',
+          ),
+          theme: theme,
+          onTap: () => setState(() => _page = _SettingsSubPage.aboutAndShare),
+        ),
+        const SizedBox(height: 18),
+        // Quick Share & Rate bar right on the hub for convenience
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: theme.ornamentPrimary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 13,
+                    horizontal: 12,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                onPressed: () => controller.shareApp(),
+                icon: const Icon(Icons.ios_share_rounded, size: 19),
+                label: Text(
+                  tr('مشاركة التطبيق', 'Share This App', 'ایپ شیئر کریں'),
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: theme.ornamentPrimary,
+                  backgroundColor: theme.ornamentPrimary.withValues(
+                    alpha: 0.08,
+                  ),
+                  side: BorderSide(color: theme.ornamentPrimary, width: 1.4),
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 13,
+                    horizontal: 12,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                onPressed: () =>
+                    showRateAppDialog(context, controller: controller),
+                icon: const Icon(
+                  Icons.star_rounded,
+                  size: 20,
+                  color: Color(0xFFD9A441),
+                ),
+                label: Text(
+                  tr('تقييم التطبيق', 'Rate This App', 'ایپ کی درجہ بندی'),
+                  style: TextStyle(
+                    color: theme.glyphColor,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // -------------------- SUB-PAGE 1: DISPLAY, SCRIPT & TAJWEED --------------------
+
+  Widget _buildDisplayAndScriptPage(
+    BuildContext context,
+    MushafThemeData theme,
+  ) {
+    final currentScaleMode = controller.fontScaleMode;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Mushaf Script
+        _sectionHeader(
+          icon: Icons.menu_book_rounded,
+          title: tr('خط المصحف', 'Mushaf Script', 'رسم الخط'),
+          theme: theme,
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            for (final scr in [
+              (
+                val: MushafScript.uthmani,
+                label: tr('رسم المدينة', 'Madinah Uthmani', 'عثمانی رسم الخط'),
+              ),
+              (
+                val: MushafScript.indoPak,
+                label: tr('نستعلیق (برصغیر)', 'Indo-Pak', 'نستعلیق (برصغیر)'),
+              ),
+            ])
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => controller.setMushafScript(scr.val),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: controller.mushafScript == scr.val
+                            ? theme.ornamentPrimary.withValues(alpha: 0.16)
+                            : theme.ornamentFill,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: controller.mushafScript == scr.val
+                              ? theme.ornamentPrimary
+                              : theme.pageInnerBorder,
+                          width: controller.mushafScript == scr.val ? 2.0 : 1.0,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            controller.mushafScript == scr.val
+                                ? Icons.check_circle_rounded
+                                : Icons.radio_button_off_rounded,
+                            size: 18,
+                            color: controller.mushafScript == scr.val
+                                ? theme.ornamentPrimary
+                                : theme.secondaryTextColor,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              scr.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: theme.glyphColor,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+
+        const SizedBox(height: 12),
+        // Full-Page Color-Coded Tajweed Mode + Legend
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+          decoration: BoxDecoration(
+            color: controller.tajweedColorsEnabled
+                ? theme.ornamentPrimary.withValues(alpha: 0.11)
+                : theme.ornamentFill,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: controller.tajweedColorsEnabled
+                  ? theme.ornamentPrimary
+                  : theme.pageInnerBorder,
+              width: controller.tajweedColorsEnabled ? 1.6 : 1.0,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                activeThumbColor: theme.ornamentPrimary,
+                secondary: Icon(
+                  Icons.palette_rounded,
+                  color: theme.ornamentPrimary,
+                ),
+                value: controller.tajweedColorsEnabled,
+                onChanged: controller.setTajweedColorsEnabled,
+                title: Text(
+                  tr(
+                    'مصحف التجويد الملون',
+                    'Color-Coded Tajweed Mode',
+                    'رنگین تجوید مصحف',
+                  ),
+                  style: TextStyle(
+                    color: theme.glyphColor,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                subtitle: Text(
+                  tr(
+                    'تلوين حروف المصحف بالكامل وفق أحكام التجويد (رواية حفص) بالرسم العثماني',
+                    'Color-code Tajweed rules across every page (Riwayat Hafs Uthmani script)',
+                    'روایتِ حفص کے احکامِ تجوید کے مطابق پورے مصحف کے حروف کو رنگین دکھائیں',
+                  ),
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 12,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: theme.ornamentPrimary,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                  ),
+                  onPressed: () =>
+                      showTajweedLegendSheet(context, theme: theme),
+                  icon: const Icon(Icons.info_outline_rounded, size: 16),
+                  label: Text(
+                    tr(
+                      'عرض دليل ألوان التجويد',
+                      'View Tajweed Color Legend',
+                      'تجوید رنگوں کی فہرست دیکھیں',
+                    ),
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 18),
+        // Page Theme
+        _sectionHeader(
+          icon: Icons.brightness_6_rounded,
+          title: tr('مظهر الصفحة (الألوان)', 'Page Theme (Colors)', 'صفحے کا رنگ'),
+          theme: theme,
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: MushafThemeData.all
+              .map((themeOption) {
+                final isSelected = themeOption.type == theme.type;
+                return Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => controller.setTheme(themeOption.type),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: themeOption.pageBackground,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isSelected
+                                ? theme.ornamentPrimary
+                                : theme.pageInnerBorder,
+                            width: isSelected ? 2.2 : 1.0,
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  isSelected
+                                      ? Icons.check_circle_rounded
+                                      : themeOption.icon,
+                                  size: 18,
+                                  color: themeOption.ornamentPrimary,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  'أ ب ج',
+                                  style: TextStyle(
+                                    color: themeOption.glyphColor,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              tr(themeOption.arabicLabel, themeOption.name),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: themeOption.glyphColor,
+                                fontSize: 12.5,
+                                fontWeight: isSelected
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              })
+              .toList(growable: false),
+        ),
+
+        const SizedBox(height: 18),
+        // Font Size & Zoom Mode
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              tr('حجم الخط وطريقة التكبير', 'Font Size & Zoom Mode'),
+              style: TextStyle(
+                color: theme.glyphColor,
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: theme.ornamentPrimary.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                tr('١٥ سطراً', '15-line layout', '١٥ سطریں'),
+                style: TextStyle(
+                  color: theme.ornamentPrimary,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        ...MushafFontScaleMode.values.map((mode) {
+          final isSelected = mode == currentScaleMode;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 10.0),
+            child: _FontScaleOptionCard(
+              mode: mode,
+              isSelected: isSelected,
+              theme: theme,
+              onTap: () => controller.setFontScaleMode(mode),
+            ),
+          );
+        }),
+
+        // Bold Font & Thin Page Border
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          decoration: BoxDecoration(
+            color: theme.ornamentFill,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: theme.pageInnerBorder),
+          ),
+          child: Column(
+            children: [
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                activeThumbColor: theme.ornamentPrimary,
+                secondary: Icon(
+                  Icons.format_bold_rounded,
+                  color: theme.ornamentPrimary,
+                ),
+                value: controller.boldQuranFont,
+                onChanged: controller.setBoldQuranFont,
+                title: Text(
+                  tr('خط المصحف عريض', 'Bold Mushaf font', 'مصحف کا موٹا خط'),
+                  style: TextStyle(
+                    color: theme.glyphColor,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  tr(
+                    'جعل حروف المصحف أكثر سُمكاً ووضوحاً أثناء القراءة',
+                    'Make Quranic calligraphy bolder for easier reading',
+                    'آسان قراءت کے لیے قرآن کے حروف کو زیادہ موٹا بنائیں',
+                  ),
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              Divider(height: 1, color: theme.pageInnerBorder),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                activeThumbColor: theme.ornamentPrimary,
+                secondary: Icon(
+                  Icons.crop_portrait_rounded,
+                  color: theme.ornamentPrimary,
+                ),
+                value: controller.showPageBorder,
+                onChanged: controller.setShowPageBorder,
+                title: Text(
+                  tr(
+                    'إطار رفيع حول الصفحة',
+                    'Thin border around page',
+                    'صفحے کے گرد باریک حاشیہ',
+                  ),
+                  style: TextStyle(
+                    color: theme.glyphColor,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  tr(
+                    'إظهار إطار مزخرف رفيع حول صفحات المصحف',
+                    'Show a thin ornamental border around Mushaf pages',
+                    'مصحف کے صفحات کے گرد باریک مزین حاشیہ دکھائیں',
+                  ),
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // -------------------- SUB-PAGE 2: AUDIO & RECITATION --------------------
+
+  Widget _buildAudioAndRecitationPage(MushafThemeData theme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(
+            color: theme.ornamentFill,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: theme.pageInnerBorder),
+          ),
+          child: Column(
+            children: [
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                activeThumbColor: theme.ornamentPrimary,
+                value: controller.enableSingleTapWordPronunciation,
+                onChanged: controller.setEnableSingleTapWordPronunciation,
+                title: Text(
+                  tr(
+                    'نطق الكلمة عند النقر المزدوج',
+                    'Pronounce word on double-tap',
+                    'ڈبل ٹیپ پر لفظ کا تلفظ',
+                  ),
+                  style: TextStyle(
+                    color: theme.glyphColor,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  tr(
+                    'النقر مرتين على أي كلمة في المصحف ينطقها فوراً (واللمسة الواحدة تُظهر/تُخفي القوائم، والضغط المطوّل لخيارات الآية)',
+                    'Double-tap any word to hear it immediately (single tap toggles menus; long-press opens ayah options)',
+                    'کسی بھی لفظ پر دو بار ٹیپ کرنے سے فوراً تلفظ سنائی دے گا (ایک ٹیپ سے مینو کھلے/بند ہو گا)',
+                  ),
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              Divider(
+                height: 1,
+                color: theme.pageInnerBorder.withValues(alpha: 0.6),
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                activeThumbColor: const Color(0xFF2B8A62),
+                value: controller.autoPlayAyahAfterWord,
+                onChanged: controller.setAutoPlayAyahAfterWord,
+                title: Text(
+                  tr(
+                    'تلاوة الآية كاملة بعد نطق الكلمة',
+                    'Auto-recite full ayah after word',
+                    'لفظ کے بعد پوری آیت کی تلاوت',
+                  ),
+                  style: TextStyle(
+                    color: theme.glyphColor,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  tr(
+                    'تشغيل تلاوة الآية الكاملة تلقائياً فور انتهاء نطق الكلمة (أو عند لمس رقم الآية ﴿١﴾)',
+                    'Automatically play the full ayah after pronouncing a word (or tap the ayah number)',
+                    'لفظ کے تلفظ کے فوراً بعد پوری آیت کی تلاوت چلائیں',
+                  ),
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          decoration: BoxDecoration(
+            color: theme.ornamentFill,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: theme.pageInnerBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.headphones_rounded,
+                    size: 19,
+                    color: theme.ornamentPrimary,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    tr(
+                      'قارئ تلاوة الآية الكاملة:',
+                      'Full Ayah Reciter:',
+                      'قاری کا انتخاب:',
+                    ),
+                    style: TextStyle(
+                      color: theme.glyphColor,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: QuranReciter.values
+                    .map((reciter) {
+                      final isSelected = controller.selectedReciter == reciter;
+                      return ChoiceChip(
+                        label: Text(
+                          reciter.shortDisplayName,
+                          style: TextStyle(
+                            color: isSelected ? Colors.white : theme.glyphColor,
+                            fontSize: 12.5,
+                            fontWeight: isSelected
+                                ? FontWeight.w800
+                                : FontWeight.w600,
+                          ),
+                        ),
+                        selected: isSelected,
+                        selectedColor: theme.ornamentPrimary,
+                        backgroundColor: theme.pageBackground,
+                        checkmarkColor: Colors.white,
+                        side: BorderSide(
+                          color: isSelected
+                              ? theme.ornamentPrimary
+                              : theme.pageInnerBorder,
+                        ),
+                        onSelected: (_) =>
+                            controller.setSelectedReciter(reciter),
+                      );
+                    })
+                    .toList(growable: false),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // -------------------- SUB-PAGE 3: READING & HIGHLIGHTS --------------------
+
+  Widget _buildReadingAndHighlightsPage(MushafThemeData theme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(
+            color: theme.ornamentFill,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: theme.pageInnerBorder),
+          ),
+          child: Column(
+            children: [
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                activeThumbColor: theme.ornamentPrimary,
+                secondary: Icon(
+                  Icons.swap_vert_rounded,
+                  color: theme.ornamentPrimary,
+                ),
+                value: controller.verticalScroll,
+                onChanged: controller.setVerticalScroll,
+                title: Text(
+                  tr(
+                    'التمرير العمودي للصفحات',
+                    'Vertical page scrolling',
+                    'صفحات کی عمودی اسکرولنگ',
+                  ),
+                  style: TextStyle(
+                    color: theme.glyphColor,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  tr(
+                    'تمرير عمودي سلس بدلاً من قلب الصفحات جانبياً',
+                    'Smooth vertical scrolling instead of flipping pages sideways',
+                    'صفحات پلٹنے کے بجائے ہموار عمودی اسکرولنگ',
+                  ),
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              Divider(height: 1, color: theme.pageInnerBorder),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                activeThumbColor: theme.ornamentPrimary,
+                secondary: Icon(
+                  Icons.screen_rotation_rounded,
+                  color: theme.ornamentPrimary,
+                ),
+                value: controller.allowLandscape,
+                onChanged: controller.setAllowLandscape,
+                title: Text(
+                  tr(
+                    'العرض الأفقي عند تدوير الهاتف',
+                    'Landscape view when rotated',
+                    'فون گھمانے پر افقی منظر',
+                  ),
+                  style: TextStyle(
+                    color: theme.glyphColor,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  tr(
+                    'عرض الصفحة بكامل عرض الشاشة عند إمالة الهاتف',
+                    'Show the page across the full screen width when the phone is turned sideways',
+                    'فون کو ترچھا کرنے پر صفحہ پوری چوڑائی میں دکھائیں',
+                  ),
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              Divider(height: 1, color: theme.pageInnerBorder),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                activeThumbColor: theme.ornamentPrimary,
+                secondary: Icon(
+                  Icons.wb_incandescent_rounded,
+                  color: theme.ornamentPrimary,
+                ),
+                value: controller.keepScreenAwake,
+                onChanged: controller.setKeepScreenAwake,
+                title: Text(
+                  tr(
+                    'إبقاء الشاشة مضاءة أثناء القراءة',
+                    'Keep screen awake while reading',
+                    'تلاوت کے دوران اسکرین روشن رکھیں',
+                  ),
+                  style: TextStyle(
+                    color: theme.glyphColor,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  tr(
+                    'منع قفل الشاشة التلقائي أثناء تصفح المصحف',
+                    'Prevent auto-lock while reading the Mushaf',
+                    'مصحف پڑھتے وقت اسکرین کو خودکار بند ہونے سے روکیں',
+                  ),
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 18),
+        _sectionHeader(
+          icon: Icons.palette_outlined,
+          title: tr(
+            'لون تمييز الآيات المحفوظة الجديدة',
+            'Highlight Color for New Saved Ayahs',
+            'نئی محفوظ آیات کا رنگ',
+          ),
+          theme: theme,
+        ),
+        const SizedBox(height: 4),
+        Text(
+          tr(
+            'يُطبّق اللون المختار على الآيات التي تحفظها من الآن فصاعداً، مع احتفاظ كل آية محفوظة سابقاً بلونها الأصلي.',
+            'Applies to newly saved ayahs only — every previously saved ayah keeps the exact color it was saved with.',
+            'منتخب رنگ صرف نئی محفوظ کردہ آیات پر لاگو ہوگا، پہلے سے محفوظ ہر آیت اپنا اصل رنگ برقرار رکھے گی۔',
+          ),
+          style: TextStyle(
+            color: theme.secondaryTextColor,
+            fontSize: 12,
+            height: 1.4,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: theme.ornamentFill,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: theme.pageInnerBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: List.generate(
+                  MushafController.savedHighlightPalette.length,
+                  (idx) {
+                    final item = MushafController.savedHighlightPalette[idx];
+                    final isSel = controller.savedHighlightIndex == idx;
+                    return GestureDetector(
+                      onTap: () => controller.setSavedHighlightIndex(idx),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: item.color,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: isSel
+                                    ? theme.glyphColor
+                                    : Colors.white.withValues(alpha: 0.7),
+                                width: isSel ? 2.6 : 1.4,
+                              ),
+                            ),
+                            child: isSel
+                                ? const Icon(
+                                    Icons.check_rounded,
+                                    color: Colors.white,
+                                    size: 20,
+                                  )
+                                : null,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            tr(item.ar, item.en),
+                            style: TextStyle(
+                              color: isSel
+                                  ? theme.glyphColor
+                                  : theme.secondaryTextColor,
+                              fontSize: 11,
+                              fontWeight: isSel
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: controller.savedAyahHighlightColor.withValues(
+                    alpha: 0.28,
+                  ),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  tr(
+                    'معاينة: هكذا سيظهر تمييز الآية المحفوظة الجديدة في الصفحة',
+                    'Preview: How a newly saved ayah will be highlighted',
+                    'پیش نظارہ: نئی محفوظ آیت صفحے پر اس رنگ میں نمایاں ہوگی',
+                  ),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: theme.glyphColor,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // -------------------- SUB-PAGE 4: ABOUT & AUTHENTICITY --------------------
+
+  Widget _buildAboutAndSharePage(BuildContext context, MushafThemeData theme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Main About Card
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: theme.ornamentFill,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: theme.ornamentPrimary.withValues(alpha: 0.55),
+              width: 1.3,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: theme.ornamentPrimary.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: theme.ornamentPrimary.withValues(alpha: 0.5),
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.menu_book_rounded,
+                      color: theme.ornamentPrimary,
+                      size: 26,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          tr(
+                            'مصحف الختمة — القرآن الكريم',
+                            'Khatma Mushaf — The Holy Quran',
+                            'مصحف الختمة — قرآنِ کریم',
+                          ),
+                          style: TextStyle(
+                            color: theme.glyphColor,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          tr(
+                            'مجاني ١٠٠٪ • بدون إعلانات • يعمل بدون إنترنت',
+                            '100% Free • Zero Ads • Works Offline',
+                            '١٠٠٪ مفت • بغیر اشتہارات • مکمل آف لائن',
+                          ),
+                          style: TextStyle(
+                            color: theme.ornamentPrimary,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                tr(
+                  'رفيقك اليومي لتلاوة القرآن الكريم ومتابعة الختمة بحساب دقيق لمعدل القراءة والأجزاء والثواب، مع نطق الكلمات وتلاوة الآيات والإعراب وأحكام التجويد ومشاركة الآيات بتصاميم نقية.',
+                  'Your daily companion for reciting the Holy Quran and tracking your Khatma with accurate Juz pace and progress analytics — complete with word pronunciation, recitation, offline I\'rab, Tajweed rules, and clean verse sharing.',
+                  'قرآن کریم کی روزانہ تلاوت اور ختمِ قرآن کی درست پیمائش کے لیے آپ کا ساتھی — الفاظ کا تلفظ، تلاوت، آف لائن اعراب، احکامِ تجوید اور خوبصورت آیات شیئرنگ کے ساتھ۔',
+                ),
+                style: TextStyle(
+                  color: theme.glyphColor,
+                  fontSize: 13.5,
+                  height: 1.6,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // Quran Text Authenticity & Verification Card
+        Container(
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            color: const Color(0xFF2B8A62).withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: const Color(0xFF2B8A62).withValues(alpha: 0.55),
+              width: 1.3,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    Icons.verified_user_rounded,
+                    color: Color(0xFF2B8A62),
+                    size: 21,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      tr(
+                        'توثيق وسلامة النص القرآني',
+                        'Quranic Text Authenticity & Verification',
+                        'قرآنی متن کی صحت اور توثیق',
+                      ),
+                      style: const TextStyle(
+                        color: Color(0xFF2B8A62),
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                tr(
+                  'يعتمد التطبيق في جميع صفحات المصحف (٦٠٤ صفحات، ١٥ سطراً) على النسخة الرقمية المعتمدة والمُراجعة بدقة من مصحف المدينة النبوية (إصدار ١٤٤١هـ) الصادر عن مجمع الملك فهد لطباعة المصحف الشريف بالمدينة المنورة، برواية حفص عن عاصم.\n\nكما يعتمد التطبيق على بيانات مُدقَّقة لخط النستعليق، وإعراب الكلمات المعتمد من مركز تفسير للدراسات القرآنية، وعلامات أحكام التجويد لرواية حفص.',
+                  'Every page of this Mushaf (604 pages, authentic 15-line layout) is rendered from the fully reviewed 1441H Madinah Mushaf digital edition published by the King Fahd Glorious Quran Printing Complex in Madinah (Riwayat Hafs \'an Asim).\n\nThe app also includes verified Indo-Pak script, scholarly word-by-word Arabic I\'rab from Markaz Tafseer, and Riwayat Hafs Tajweed annotations.',
+                  'اس ایپ کے تمام ٦٠٤ صفحات (مستند ١٥ سطری ترتیب) شاہ فہد کمپلیکس برائے طباعتِ مصحفِ شریف، مدینہ منورہ کے شائع کردہ اور مکمل طور پر نظرِ ثانی شدہ ١٤٤١ھ مدینہ مصحف (روایتِ حفص عن عاصم) پر مبنی ہیں۔\n\nمزید برآں مستند نستعلیق رسم الخط، مرکز تفسیر کا اعراب القرآن اور روایتِ حفص کے احکامِ تجوید بھی شامل ہیں۔',
+                ),
+                style: TextStyle(
+                  color: theme.glyphColor,
+                  fontSize: 13,
+                  height: 1.65,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 14),
+
+        // Share & Rate Row
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: theme.ornamentPrimary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 13,
+                    horizontal: 12,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                onPressed: () => controller.shareApp(),
+                icon: const Icon(Icons.ios_share_rounded, size: 19),
+                label: Text(
+                  tr('مشاركة التطبيق', 'Share This App', 'ایپ شیئر کریں'),
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: theme.ornamentPrimary,
+                  backgroundColor: theme.ornamentPrimary.withValues(
+                    alpha: 0.08,
+                  ),
+                  side: BorderSide(color: theme.ornamentPrimary, width: 1.4),
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 13,
+                    horizontal: 12,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                onPressed: () =>
+                    showRateAppDialog(context, controller: controller),
+                icon: const Icon(
+                  Icons.star_rounded,
+                  size: 20,
+                  color: Color(0xFFD9A441),
+                ),
+                label: Text(
+                  tr('تقييم التطبيق', 'Rate This App', 'ایپ کی درجہ بندی'),
+                  style: TextStyle(
+                    color: theme.glyphColor,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 10),
+        // Built-in Welcome Introduction (always up-to-date, offline)
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: theme.secondaryTextColor,
+            backgroundColor: theme.ornamentFill,
+            side: BorderSide(color: theme.pageInnerBorder, width: 1.2),
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ),
+          onPressed: () {
+            Navigator.of(context).pop();
+            showOnboardingIntro(context, controller: controller);
+          },
+          icon: Icon(
+            Icons.auto_stories_rounded,
+            size: 20,
+            color: theme.ornamentPrimary,
+          ),
+          label: Text(
+            tr(
+              'عرض المقدمة التعريفية للتطبيق',
+              'View App Welcome Introduction',
+              'ایپ کا تعارفی پیغام دوبارہ دیکھیں',
+            ),
+            style: TextStyle(
+              color: theme.glyphColor,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 14),
+        Text(
+          tr(
+            'تطوير: AlQalam Software • صدقة جارية ونسألكم الدعاء',
+            'Developed by AlQalam Software • Remember us in your prayers',
+            'تیار کردہ: AlQalam Software • دعاؤں میں یاد رکھیں',
+          ),
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: theme.secondaryTextColor,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _sectionHeader({
+    required IconData icon,
+    required String title,
+    required MushafThemeData theme,
+  }) {
+    return Row(
+      children: [
+        Icon(icon, color: theme.ornamentPrimary, size: 20),
+        const SizedBox(width: 8),
+        Text(
+          title,
+          style: TextStyle(
+            color: theme.glyphColor,
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SettingsHubTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final MushafThemeData theme;
+  final VoidCallback onTap;
+  final Color? trailingDotColor;
+
+  const _SettingsHubTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.theme,
+    required this.onTap,
+    this.trailingDotColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(15),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: BoxDecoration(
+          color: theme.ornamentFill,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: theme.pageInnerBorder),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: theme.ornamentPrimary.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: theme.ornamentPrimary.withValues(alpha: 0.45),
+                ),
+              ),
+              child: Icon(icon, color: theme.ornamentPrimary, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      color: theme.glyphColor,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      if (trailingDotColor != null) ...[
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: trailingDotColor,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: theme.glyphColor.withValues(alpha: 0.35),
+                              width: 0.8,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                      ],
+                      Expanded(
+                        child: Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: theme.secondaryTextColor,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(
+              Icons.arrow_forward_ios_rounded,
+              color: theme.secondaryTextColor,
+              size: 16,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

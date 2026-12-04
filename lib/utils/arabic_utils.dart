@@ -16,7 +16,8 @@ class ArabicUtils {
   static bool useWesternDigits = false;
 
   /// Converts Western digits (0-9) to Eastern Arabic-Indic digits (٠-٩)
-  /// (unless the app language is English, in which case digits are unchanged).
+  /// and converts decimal dots between digits (e.g. `1.25`) to `,` (`١,٢٥`)
+  /// (unless the app language is English, in which case digits & dots stay Western).
   static String toArabicDigits(Object value) {
     final s = value.toString();
     if (useWesternDigits) return s;
@@ -25,6 +26,14 @@ class ArabicUtils {
       final code = s.codeUnitAt(i);
       if (code >= 48 && code <= 57) {
         buffer.write(_arabicDigits[code - 48]);
+      } else if (code == 46 &&
+          i > 0 &&
+          i + 1 < s.length &&
+          s.codeUnitAt(i - 1) >= 48 &&
+          s.codeUnitAt(i - 1) <= 57 &&
+          s.codeUnitAt(i + 1) >= 48 &&
+          s.codeUnitAt(i + 1) <= 57) {
+        buffer.write(',');
       } else {
         buffer.write(s[i]);
       }

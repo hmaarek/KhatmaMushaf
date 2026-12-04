@@ -9,10 +9,12 @@ import '../models/khatma_models.dart';
 import '../models/mushaf_models.dart';
 import '../services/database_service.dart';
 import '../services/font_loader_service.dart';
+import '../services/irab_service.dart';
 import '../services/khatma_service.dart';
 import '../services/mushaf_system_service.dart';
 import '../services/quran_audio_service.dart';
 import '../services/smart_search_service.dart';
+import '../services/tajweed_service.dart';
 import '../theme/mushaf_theme.dart';
 import '../utils/arabic_utils.dart';
 
@@ -174,6 +176,8 @@ class MushafController extends ChangeNotifier {
   static const String _prefSnapHaptic = 'mushaf_snap_haptic';
   static const String _prefAllowLandscape = 'mushaf_allow_landscape';
   static const String _prefBoldQuranFont = 'mushaf_bold_quran_font';
+  static const String _prefTajweedColorsEnabled =
+      'mushaf_tajweed_colors_enabled';
   static const String _prefShowPageBorder = 'mushaf_show_page_border';
   static const String _prefHasCompletedOnboarding =
       'mushaf_has_completed_onboarding';
@@ -182,6 +186,7 @@ class MushafController extends ChangeNotifier {
   static const String _prefRatePromptTargetCount =
       'mushaf_rate_prompt_target_count';
   static const String _prefCertificateUserName = 'mushaf_certificate_user_name';
+  static const String _prefLastSearchQuery = 'mushaf_last_search_query';
 
   /// Selectable highlight colors for saved (bookmarked) ayahs.
   static const List<({Color color, String ar, String en})>
@@ -224,6 +229,7 @@ class MushafController extends ChangeNotifier {
   bool _snapHapticEnabled = true;
   bool _allowLandscape = true;
   bool _boldQuranFont = false;
+  bool _tajweedColorsEnabled = false;
   bool _showPageBorder = false;
   bool _hasCompletedOnboarding = false;
   int _appLaunchCount = 0;
@@ -231,6 +237,7 @@ class MushafController extends ChangeNotifier {
   int _ratePromptTargetCount = 10;
   bool _hasCheckedRatePromptThisSession = false;
   String _certificateUserName = '';
+  String _lastSearchQuery = '';
   DateTime? _lastSnapHapticAt;
 
   /// Registered by the reader screen while the continuous vertical-scroll
@@ -242,7 +249,7 @@ class MushafController extends ChangeNotifier {
   List<BookmarkItem> _bookmarks = const <BookmarkItem>[];
   List<KhatmaRecord> _khatmas = const <KhatmaRecord>[];
   final Set<int> _bookmarkedPages = <int>{};
-  final Set<String> _bookmarkedVerseKeys = <String>{};
+  final Map<String, int?> _bookmarkedVerseColors = <String, int?>{};
 
   bool get isInitialized => _isInitialized;
   int get currentPage => _currentPage;
@@ -251,9 +258,19 @@ class MushafController extends ChangeNotifier {
   MushafFontScaleMode get fontScaleMode => _fontScaleMode;
   bool get keepScreenAwake => _keepScreenAwake;
   bool get boldQuranFont => _boldQuranFont;
+  bool get tajweedColorsEnabled =>
+      _tajweedColorsEnabled && _mushafScript == MushafScript.uthmani;
   bool get showPageBorder => _showPageBorder;
   bool get hasCompletedOnboarding => _hasCompletedOnboarding;
   String get certificateUserName => _certificateUserName;
+  String get lastSearchQuery => _lastSearchQuery;
+
+  void setLastSearchQuery(String query) {
+    final trimmed = query.trim();
+    if (_lastSearchQuery == trimmed) return;
+    _lastSearchQuery = trimmed;
+    _prefs?.setString(_prefLastSearchQuery, trimmed);
+  }
 
   /// True when the user has reached the target number of app launches (default 10)
   /// and hasn't yet rated or permanently dismissed the rating dialog.
@@ -352,7 +369,15 @@ class MushafController extends ChangeNotifier {
   bool get isCurrentPageBookmarked => _bookmarkedPages.contains(_currentPage);
 
   bool isAyahBookmarked(String verseKey) =>
-      _bookmarkedVerseKeys.contains(verseKey);
+      _bookmarkedVerseColors.containsKey(verseKey);
+
+  /// Returns the specific highlight color that [verseKey] was saved with,
+  /// falling back to the current default color only for unmigrated rows.
+  Color highlightColorForAyah(String verseKey) {
+    final storedArgb = _bookmarkedVerseColors[verseKey];
+    if (storedArgb != null) return Color(storedArgb);
+    return savedAyahHighlightColor;
+  }
 
   Future<void> initialize() async {
     if (_isInitialized) return;
@@ -427,12 +452,14 @@ class MushafController extends ChangeNotifier {
     _allowLandscape = _prefs?.getBool(_prefAllowLandscape) ?? true;
     _snapHapticEnabled = _prefs?.getBool(_prefSnapHaptic) ?? true;
     _boldQuranFont = _prefs?.getBool(_prefBoldQuranFont) ?? false;
+    _tajweedColorsEnabled = _prefs?.getBool(_prefTajweedColorsEnabled) ?? false;
     _showPageBorder = _prefs?.getBool(_prefShowPageBorder) ?? false;
     _hasCompletedOnboarding =
         _prefs?.getBool(_prefHasCompletedOnboarding) ?? false;
     _ratePromptCompleted = _prefs?.getBool(_prefRatePromptCompleted) ?? false;
     _ratePromptTargetCount = _prefs?.getInt(_prefRatePromptTargetCount) ?? 10;
     _certificateUserName = _prefs?.getString(_prefCertificateUserName) ?? '';
+    _lastSearchQuery = _prefs?.getString(_prefLastSearchQuery) ?? '';
     _appLaunchCount = (_prefs?.getInt(_prefAppLaunchCount) ?? 0) + 1;
     unawaited(_prefs?.setInt(_prefAppLaunchCount, _appLaunchCount));
     _pageController = PageController(initialPage: _currentPage - 1);
@@ -453,6 +480,8 @@ class MushafController extends ChangeNotifier {
         _khatmaService.getAllKhatmas(),
         _dbService.preloadPages(_currentPage, radius: 1),
         _fontLoader.preloadWindow(_currentPage, radius: 1),
+        if (tajweedColorsEnabled)
+          TajweedService.instance.getTajweedForPage(_currentPage),
         _dbService.ensureLetterCountsLoaded(),
       ]);
 
@@ -628,20 +657,21 @@ class MushafController extends ChangeNotifier {
     _bookmarkedPages
       ..clear()
       ..addAll(items.where((b) => b.isPageBookmark).map((b) => b.pageNumber));
-    _bookmarkedVerseKeys
-      ..clear()
-      ..addAll(
-        items
-            .where((b) => b.isAyahBookmark && b.verseKey != null)
-            .map((b) => b.verseKey!),
-      );
+    _bookmarkedVerseColors.clear();
+    for (final b in items) {
+      if (b.isAyahBookmark && b.verseKey != null) {
+        _bookmarkedVerseColors[b.verseKey!] = b.highlightColorValue;
+      }
+    }
   }
 
   /// Loads page data and ensures its QPC V1 glyph font is registered in Flutter.
   Future<MushafPageData> loadPageAndFont(int pageNumber) async {
-    final results = await Future.wait([
+    final results = await Future.wait<Object?>([
       _dbService.getPageData(pageNumber),
       _fontLoader.ensurePageFontLoaded(pageNumber),
+      if (tajweedColorsEnabled)
+        TajweedService.instance.getTajweedForPage(pageNumber),
     ]);
     return results[0] as MushafPageData;
   }
@@ -667,10 +697,16 @@ class MushafController extends ChangeNotifier {
   }
 
   Future<void> _preloadAround(int page) async {
-    await Future.wait([
+    final futures = <Future<Object?>>[
       _dbService.preloadPages(page, radius: 2),
       _fontLoader.preloadWindow(page, radius: 2),
-    ]);
+    ];
+    if (tajweedColorsEnabled) {
+      for (int p = (page - 2).clamp(1, 604); p <= (page + 2).clamp(1, 604); p++) {
+        futures.add(TajweedService.instance.getTajweedForPage(p));
+      }
+    }
+    await Future.wait(futures);
     notifyListeners();
   }
 
@@ -791,6 +827,7 @@ class MushafController extends ChangeNotifier {
   void setLanguage(AppLanguage lang) {
     _languageChosen = true;
     _applyLanguage(lang);
+    IrabService.instance.clearCache();
     final code = switch (lang) {
       AppLanguage.arabic => 'ar',
       AppLanguage.english => 'en',
@@ -812,12 +849,62 @@ class MushafController extends ChangeNotifier {
       _prefMushafScript,
       script == MushafScript.indoPak ? 'indopak' : 'uthmani',
     );
+    if (script == MushafScript.uthmani && _tajweedColorsEnabled) {
+      unawaited(
+        TajweedService.instance.getTajweedForPage(_currentPage).then((_) {
+          notifyListeners();
+        }),
+      );
+    }
     notifyListeners();
+  }
+
+  /// Toggles Full-Page Color-Coded Tajweed Mode (مصحف التجويد الملون).
+  /// Switches to Madinah Uthmani script automatically if Indo-Pak was active.
+  void setTajweedColorsEnabled(bool value) {
+    if (_tajweedColorsEnabled == value &&
+        (!value || _mushafScript == MushafScript.uthmani)) {
+      return;
+    }
+    _tajweedColorsEnabled = value;
+    _prefs?.setBool(_prefTajweedColorsEnabled, value);
+    if (value && _mushafScript != MushafScript.uthmani) {
+      _mushafScript = MushafScript.uthmani;
+      _prefs?.setString(_prefMushafScript, 'uthmani');
+    }
+    notifyListeners();
+    if (value) {
+      unawaited(
+        TajweedService.instance.getTajweedForPage(_currentPage).then((_) {
+          notifyListeners();
+          unawaited(_preloadAround(_currentPage));
+        }),
+      );
+    }
   }
 
   void setSavedHighlightIndex(int index) {
     final i = index.clamp(0, savedHighlightPalette.length - 1);
     if (_savedHighlightIndex == i) return;
+    // Lock any legacy saved ayahs (saved before per-ayah colors existed) to
+    // the previous color BEFORE switching, so previously saved ayahs NEVER change.
+    final previousArgb = savedAyahHighlightColor.toARGB32();
+    bool hadLegacyNulls = false;
+    for (final key in _bookmarkedVerseColors.keys.toList(growable: false)) {
+      if (_bookmarkedVerseColors[key] == null) {
+        _bookmarkedVerseColors[key] = previousArgb;
+        hadLegacyNulls = true;
+      }
+    }
+    if (hadLegacyNulls) {
+      unawaited(
+        _dbService.backfillMissingBookmarkColors(previousArgb).then((_) async {
+          final refreshed = await _dbService.getBookmarks();
+          _updateBookmarksCache(refreshed);
+          notifyListeners();
+        }),
+      );
+    }
     _savedHighlightIndex = i;
     _prefs?.setInt(_prefSavedHighlightIndex, i);
     notifyListeners();
@@ -895,7 +982,10 @@ class MushafController extends ChangeNotifier {
   }
 
   Future<bool> toggleAyahBookmark(AyahRecord ayah) async {
-    final added = await _dbService.toggleAyahBookmark(ayah);
+    final added = await _dbService.toggleAyahBookmark(
+      ayah,
+      highlightColorValue: savedAyahHighlightColor.toARGB32(),
+    );
     final updated = await _dbService.getBookmarks();
     _updateBookmarksCache(updated);
     if (!added && _selectedVerseKey == ayah.verseKey) {

@@ -206,4 +206,17 @@ class MushafSystemService {
       await _channel.invokeMethod<bool>('cancelRecitationVideo');
     } catch (_) {}
   }
+
+  /// Opens the native OS photo picker (PHPicker on iOS / Photo Picker on Android)
+  /// without requiring invasive full-gallery permissions, returning a local JPEG path
+  /// or `null` if canceled.
+  Future<String?> pickBackgroundImage() async {
+    try {
+      final path = await _channel.invokeMethod<String>('pickBackgroundImage');
+      if (path == null || path.isEmpty) return null;
+      return path;
+    } catch (_) {
+      return null;
+    }
+  }
 }

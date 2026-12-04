@@ -559,6 +559,67 @@ class _KhatmaSheetState extends State<KhatmaSheet>
                 ],
               ),
               const SizedBox(height: 10),
+              // Daily Juz Pace (معدل القراءة بالأجزاء يومياً)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.ornamentPrimary.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: theme.ornamentPrimary.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.speed_rounded,
+                            color: theme.ornamentPrimary,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              tr(
+                                'معدل القراءة اليومي:',
+                                'Daily Juz Pace:',
+                                'روزانہ تلاوت کی رفتار:',
+                              ),
+                              style: TextStyle(
+                                color: theme.glyphColor,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      liveReport.averageJuzPerDay > 0
+                          ? tr(
+                              '${ArabicUtils.toArabicDigits(liveReport.averageJuzPerDay.toStringAsFixed(2))} جزء / يوم',
+                              '${liveReport.averageJuzPerDay.toStringAsFixed(2)} Juz / day',
+                              '${ArabicUtils.toArabicDigits(liveReport.averageJuzPerDay.toStringAsFixed(2))} پارے / دن',
+                            )
+                          : tr('—', '—', '—'),
+                      style: TextStyle(
+                        color: theme.ornamentPrimary,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
               // Estimated Thawab (Hasanat = Letters Read × 10)
               Container(
                 padding: const EdgeInsets.symmetric(

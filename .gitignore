@@ -53,3 +53,8 @@ migrate_working_dir/
 # Symbolication & Obfuscation
 app.*.symbols
 app.*.map.json
+
+# Local store publishing API credentials (NEVER commit)
+/release_secrets/
+*.p8
+play-service-account.json

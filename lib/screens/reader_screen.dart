@@ -1144,21 +1144,26 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 : ayah.surahNameArabic;
             return Directionality(
               textDirection: L10n.dir,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-                decoration: BoxDecoration(
-                  color: theme.pageBackground,
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(20),
-                  ),
-                  border: Border.all(color: theme.pageOuterBorder, width: 1.5),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(context).size.height * 0.90,
                 ),
-                child: SafeArea(
-                  top: false,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                  decoration: BoxDecoration(
+                    color: theme.pageBackground,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(20),
+                    ),
+                    border: Border.all(color: theme.pageOuterBorder, width: 1.5),
+                  ),
+                  child: SafeArea(
+                    top: false,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
                       Center(
                         child: Container(
                           width: 40,
@@ -1861,17 +1866,182 @@ class _ReaderScreenState extends State<ReaderScreen> {
                         ),
                       ),
                       const SizedBox(height: 10),
+
+                      // Ayah Highlight Color Picker (one-tap highlight or recolor)
+                      Builder(
+                        builder: (context) {
+                          final activeHighlightColor = isBookmarked
+                              ? widget.controller.highlightColorForAyah(
+                                  ayah.verseKey,
+                                )
+                              : widget.controller.savedAyahHighlightColor;
+                          return Container(
+                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                            decoration: BoxDecoration(
+                              color: theme.ornamentFill,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isBookmarked
+                                    ? activeHighlightColor.withValues(
+                                        alpha: 0.70,
+                                      )
+                                    : theme.pageInnerBorder,
+                                width: isBookmarked ? 1.4 : 1.0,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.border_color_rounded,
+                                          size: 16,
+                                          color: activeHighlightColor,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          tr(
+                                            'لون تمييز الآية',
+                                            'Highlight Color',
+                                            'آیت کا نمایاں رنگ',
+                                          ),
+                                          style: TextStyle(
+                                            color: theme.glyphColor,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (isBookmarked)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: activeHighlightColor
+                                              .withValues(alpha: 0.18),
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          border: Border.all(
+                                            color: activeHighlightColor
+                                                .withValues(alpha: 0.65),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          tr(
+                                            'مميزة',
+                                            'Highlighted',
+                                            'نمایاں',
+                                          ),
+                                          style: TextStyle(
+                                            color: activeHighlightColor,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: List.generate(
+                                    MushafController
+                                        .savedHighlightPalette
+                                        .length,
+                                    (idx) {
+                                      final item = MushafController
+                                          .savedHighlightPalette[idx];
+                                      final isSel =
+                                          activeHighlightColor.toARGB32() ==
+                                          item.color.toARGB32();
+                                      return Tooltip(
+                                        message: tr(item.ar, item.en),
+                                        child: InkWell(
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                          onTap: () async {
+                                            HapticFeedback.selectionClick();
+                                            await widget.controller
+                                                .saveOrUpdateAyahHighlight(
+                                                  ayah,
+                                                  item.color,
+                                                );
+                                          },
+                                          child: AnimatedContainer(
+                                            duration: const Duration(
+                                              milliseconds: 140,
+                                            ),
+                                            width: 34,
+                                            height: 34,
+                                            decoration: BoxDecoration(
+                                              color: item.color,
+                                              shape: BoxShape.circle,
+                                              border: Border.all(
+                                                color: isSel
+                                                    ? theme.glyphColor
+                                                    : Colors.white.withValues(
+                                                        alpha: 0.55,
+                                                      ),
+                                                width: isSel ? 2.6 : 1.4,
+                                              ),
+                                              boxShadow: isSel
+                                                  ? [
+                                                      BoxShadow(
+                                                        color: item.color
+                                                            .withValues(
+                                                              alpha: 0.45,
+                                                            ),
+                                                        blurRadius: 6,
+                                                      ),
+                                                    ]
+                                                  : null,
+                                            ),
+                                            child: isSel
+                                                ? const Icon(
+                                                    Icons.check_rounded,
+                                                    color: Colors.white,
+                                                    size: 18,
+                                                  )
+                                                : null,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 10),
                       Row(
                         children: [
                           Expanded(
                             child: OutlinedButton.icon(
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: isBookmarked
-                                    ? theme.bookmarkRibbon
+                                    ? widget.controller.highlightColorForAyah(
+                                        ayah.verseKey,
+                                      )
                                     : theme.glyphColor,
                                 side: BorderSide(
                                   color: isBookmarked
-                                      ? theme.bookmarkRibbon
+                                      ? widget.controller.highlightColorForAyah(
+                                          ayah.verseKey,
+                                        )
                                       : theme.ornamentPrimary,
                                   width: 1.3,
                                 ),
@@ -2001,6 +2171,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   ),
                 ),
               ),
+            ),
+            ),
             );
           },
         );
@@ -2094,6 +2266,9 @@ class _VerticalMushafScrollerState extends State<_VerticalMushafScroller> {
       builder: (context, constraints) {
         final w = constraints.maxWidth;
         final h = constraints.maxHeight;
+        final isLandscape =
+            w > h ||
+            MediaQuery.of(context).orientation == Orientation.landscape;
         final mode = widget.controller.fontScaleMode;
         final heightFactor = mode == MushafFontScaleMode.pinchToZoom
             ? 1.0
@@ -2119,7 +2294,7 @@ class _VerticalMushafScrollerState extends State<_VerticalMushafScroller> {
 
         final ScrollPhysics activePhysics = widget.locked
             ? const NeverScrollableScrollPhysics()
-            : widget.controller.verticalSnap
+            : (widget.controller.verticalSnap && !isLandscape)
             ? _MushafEdgeSnapScrollPhysics(
                 pageExtent: extent,
                 onSnapTriggered: _onSnapTriggered,

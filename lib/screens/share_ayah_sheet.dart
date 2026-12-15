@@ -1939,68 +1939,69 @@ class _ShareAyahsSheetState extends State<_ShareAyahsSheet>
                           child: Center(child: CircularProgressIndicator()),
                         )
                       else if (_isVisualCardFormat)
-                        Stack(
-                          children: [
-                            RepaintBoundary(
-                              key: _cardBoundaryKey,
-                              child: _DecoratedAyahShareCard(
-                                ayahs: _ayahs,
-                                surahInfo: _surahInfo,
-                                surahDisplayName: _surahDisplayName,
-                                ayahRangeLabel: _ayahRangeLabel,
-                                juzAndPageLabel: _juzAndPageLabel,
-                                theme: cardTheme,
-                                isIndoPak: widget.controller.isIndoPakScript,
-                                reciter:
-                                    _format ==
-                                        AyahShareFormat.videoWithRecitation
-                                    ? _selectedReciter
-                                    : null,
-                                wallpaperAssetPath: _selectedWallpaperAsset,
-                                customImagePath: _customImagePath,
-                                burnMode: _burnMode,
-                                burnIntensity: _burnIntensity,
-                                aspectRatio: _aspectRatio,
-                                photoTextTone: _photoTextTone,
-                                hideAppReference: _hideAppReference,
-                                minimalLayout: _minimalCardLayout,
-                              ),
-                            ),
-                            // Live preview of the gentle ambient golden light effect in Video mode
-                            if (_format == AyahShareFormat.videoWithRecitation)
-                              Positioned.fill(
-                                child: IgnorePointer(
-                                  child: AnimatedBuilder(
-                                    animation: _ambientLightController,
-                                    builder: (context, _) {
-                                      final v = _ambientLightController.value;
-                                      return Container(
-                                        decoration: BoxDecoration(
-                                          borderRadius: BorderRadius.circular(
-                                            18,
-                                          ),
-                                          gradient: RadialGradient(
-                                            center: Alignment(
-                                              0.45 * math.cos(v * math.pi),
-                                              0.35 * math.sin(v * math.pi),
-                                            ),
-                                            radius: 0.85,
-                                            colors: [
-                                              const Color(
-                                                0xFFF5CC5C,
-                                              ).withValues(
-                                                alpha: 0.06 + 0.06 * v,
-                                              ),
-                                              Colors.transparent,
-                                            ],
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(18),
+                          child: Stack(
+                            children: [
+                              RepaintBoundary(
+                                key: _cardBoundaryKey,
+                                child: _DecoratedAyahShareCard(
+                                  ayahs: _ayahs,
+                                  surahInfo: _surahInfo,
+                                  surahDisplayName: _surahDisplayName,
+                                  ayahRangeLabel: _ayahRangeLabel,
+                                  juzAndPageLabel: _juzAndPageLabel,
+                                  theme: cardTheme,
+                                  isIndoPak: widget.controller.isIndoPakScript,
+                                  reciter:
+                                      _format ==
+                                          AyahShareFormat.videoWithRecitation
+                                      ? _selectedReciter
+                                      : null,
+                                  wallpaperAssetPath: _selectedWallpaperAsset,
+                                  customImagePath: _customImagePath,
+                                  burnMode: _burnMode,
+                                  burnIntensity: _burnIntensity,
+                                  aspectRatio: _aspectRatio,
+                                  photoTextTone: _photoTextTone,
+                                  hideAppReference: _hideAppReference,
+                                  minimalLayout: _minimalCardLayout,
                                 ),
                               ),
-                          ],
+                              // Live preview of the gentle ambient golden light effect in Video mode
+                              if (_format ==
+                                  AyahShareFormat.videoWithRecitation)
+                                Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: AnimatedBuilder(
+                                      animation: _ambientLightController,
+                                      builder: (context, _) {
+                                        final v = _ambientLightController.value;
+                                        return Container(
+                                          decoration: BoxDecoration(
+                                            gradient: RadialGradient(
+                                              center: Alignment(
+                                                0.45 * math.cos(v * math.pi),
+                                                0.35 * math.sin(v * math.pi),
+                                              ),
+                                              radius: 0.85,
+                                              colors: [
+                                                const Color(
+                                                  0xFFF5CC5C,
+                                                ).withValues(
+                                                  alpha: 0.06 + 0.06 * v,
+                                                ),
+                                                Colors.transparent,
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         )
                       else
                         Container(
@@ -2476,6 +2477,8 @@ class _DecoratedAyahShareCard extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
+        // Solid opaque base guarantees zero transparent edge/corner pixels even when blurred
+        ColoredBox(color: scrimBase),
         photoWidget,
         // Even burn dimming veil
         ColoredBox(
@@ -2860,8 +2863,9 @@ class _DecoratedAyahShareCard extends StatelessWidget {
     );
 
     Widget buildLayeredCard(Widget childContent) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(18),
+      // Use rectangular ClipRect (not ClipRRect) inside the RepaintBoundary so the
+      // exported PNG fills every pixel to all 4 corners with zero transparent/white corners.
+      return ClipRect(
         child: Stack(
           children: [
             if (hasPhoto)
@@ -2937,17 +2941,14 @@ class _DecoratedShareCardPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final fullRect = Offset.zero & size;
-    final bgRRect = RRect.fromRectAndRadius(
-      fullRect,
-      const Radius.circular(18),
-    );
 
-    // Background fill (omitted when rendering over a photo background)
+    // Background fill covers the entire rectangular image (omitted over photo backgrounds)
+    // so shared PNGs never exhibit white/transparent corner triangles.
     if (!transparentBackground) {
       final bgPaint = Paint()
         ..color = pageBackground
         ..style = PaintingStyle.fill;
-      canvas.drawRRect(bgRRect, bgPaint);
+      canvas.drawRect(fullRect, bgPaint);
     }
 
     // Outer gold border

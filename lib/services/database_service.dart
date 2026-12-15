@@ -601,6 +601,42 @@ class DatabaseService {
     }
   }
 
+  /// Saves an Ayah bookmark with [highlightColorValue], or updates its stored
+  /// highlight color if it is already bookmarked. Returns true if newly inserted.
+  Future<bool> saveOrUpdateAyahBookmark(
+    AyahRecord ayah, {
+    required int highlightColorValue,
+  }) async {
+    final db = await database;
+    final existing = await db.query(
+      'bookmarks',
+      where: 'type = ? AND verse_key = ?',
+      whereArgs: ['ayah', ayah.verseKey],
+    );
+    if (existing.isNotEmpty) {
+      await db.update(
+        'bookmarks',
+        {'highlight_color': highlightColorValue},
+        where: 'type = ? AND verse_key = ?',
+        whereArgs: ['ayah', ayah.verseKey],
+      );
+      return false;
+    }
+    await db.insert('bookmarks', {
+      'type': 'ayah',
+      'page_number': ayah.pageNumber,
+      'surah_id': ayah.surahId,
+      'ayah_number': ayah.ayahNumber,
+      'verse_key': ayah.verseKey,
+      'title':
+          'سورة ${ayah.surahNameArabic} • الآية ${ArabicUtils.toArabicDigits(ayah.ayahNumber)}',
+      'snippet': ayah.textUthmani,
+      'created_at': DateTime.now().toIso8601String(),
+      'highlight_color': highlightColorValue,
+    });
+    return true;
+  }
+
   /// Locks any legacy saved ayahs that don't yet have a stored color to
   /// [defaultColorValue] so changing the default color in Settings never alters them.
   Future<void> backfillMissingBookmarkColors(int defaultColorValue) async {

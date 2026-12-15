@@ -275,7 +275,7 @@ class KhatmaService {
         .getCumulativeLettersUpToAyah(totalAyahsReached);
     final int estimatedHasanat = lettersRead * 10;
 
-    // Exact fractional Juz read (0.0 .. 30.0) derived from letter-accurate progressRatio
+    // Fractional Juz read (0.0 .. 30.0) derived from page-based progressRatio (pages / 604)
     final double fractionalJuzRead = khatma.isCompleted
         ? 30.0
         : (khatma.progressRatio * 30.0);

@@ -981,10 +981,14 @@ class MushafController extends ChangeNotifier {
     return added;
   }
 
-  Future<bool> toggleAyahBookmark(AyahRecord ayah) async {
+  Future<bool> toggleAyahBookmark(
+    AyahRecord ayah, {
+    Color? highlightColor,
+  }) async {
+    final effectiveColor = highlightColor ?? savedAyahHighlightColor;
     final added = await _dbService.toggleAyahBookmark(
       ayah,
-      highlightColorValue: savedAyahHighlightColor.toARGB32(),
+      highlightColorValue: effectiveColor.toARGB32(),
     );
     final updated = await _dbService.getBookmarks();
     _updateBookmarksCache(updated);
@@ -993,6 +997,28 @@ class MushafController extends ChangeNotifier {
     }
     notifyListeners();
     return added;
+  }
+
+  /// Saves [ayah] with [highlightColor] (or updates its highlight color if already
+  /// saved) and remembers the selected palette color as the default for new saves.
+  Future<bool> saveOrUpdateAyahHighlight(
+    AyahRecord ayah,
+    Color highlightColor,
+  ) async {
+    final paletteIdx = savedHighlightPalette.indexWhere(
+      (item) => item.color.toARGB32() == highlightColor.toARGB32(),
+    );
+    if (paletteIdx >= 0 && paletteIdx != _savedHighlightIndex) {
+      setSavedHighlightIndex(paletteIdx);
+    }
+    final inserted = await _dbService.saveOrUpdateAyahBookmark(
+      ayah,
+      highlightColorValue: highlightColor.toARGB32(),
+    );
+    final updated = await _dbService.getBookmarks();
+    _updateBookmarksCache(updated);
+    notifyListeners();
+    return inserted;
   }
 
   Future<void> deleteBookmark(int id) async {

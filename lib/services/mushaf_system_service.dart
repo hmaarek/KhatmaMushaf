@@ -16,6 +16,16 @@ class MushafSystemService {
   static const MethodChannel _channel = MethodChannel('com.mushaf.app/system');
 
   void Function(double progress)? _activeVideoProgressCallback;
+  void Function(int page, int surahId)? onNotificationPageTap;
+
+  static const String surahMulkReminderId = 'surah_mulk_nightly';
+  static const int surahMulkId = 67;
+  static const int surahMulkPage = 562;
+
+  static const String surahKahfReminderId = 'surah_kahf_friday';
+  static const int surahKahfId = 18;
+  static const int surahKahfPage = 293;
+  static const int fridayWeekday = 6; // Sun=1 .. Fri=6 .. Sat=7 (iOS & Android)
 
   Future<dynamic> _handleNativeCallback(MethodCall call) async {
     if (call.method == 'onVideoProgress') {
@@ -23,6 +33,15 @@ class MushafSystemService {
       if (args is Map && args['progress'] is num) {
         final p = (args['progress'] as num).toDouble().clamp(0.0, 1.0);
         _activeVideoProgressCallback?.call(p);
+      }
+    } else if (call.method == 'onNotificationPageTap') {
+      final args = call.arguments;
+      if (args is Map && args['page'] is num) {
+        final page = (args['page'] as num).toInt().clamp(1, 604);
+        final surahId = args['surahId'] is num
+            ? (args['surahId'] as num).toInt()
+            : 0;
+        onNotificationPageTap?.call(page, surahId);
       }
     }
   }
@@ -48,6 +67,18 @@ class MushafSystemService {
   Future<bool> openStoreForRating() {
     final url = Platform.isIOS ? appStoreWriteReviewUrl : googlePlayUrl;
     return openExternalUrl(url);
+  }
+
+  /// Requests the OS-native in-app review sheet (StoreKit on iOS, Google Play
+  /// In-App Review on Android). Both platforms enforce OS-level display quotas
+  /// and may silently skip presenting UI.
+  Future<bool> requestInAppReview() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('requestInAppReview');
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Shares a localized invitation to download Khatma Mushaf with links to both stores.
@@ -115,10 +146,11 @@ class MushafSystemService {
       'Time for your Quran Khatma reading 📖',
       'تلاوتِ قرآن اور ختمہ کا وقت 📖',
     );
+    final khatmaName = activeKhatma.displayTitle;
     final body = tr(
-      'مرّت ٢٤ ساعة منذ آخر علامة في ختمتك. لا تحرم قلبك نور القرآن اليوم ولو بصفحة واحدة — ﴿فَاقْرَؤُوا مَا تَيَسَّرَ مِنَ الْقُرْآنِ﴾.',
-      '24 hours have passed since you last marked your Khatma progress. Illuminate your heart with the Quran today, even with a single page — "So recite what is easy for you of the Quran."',
-      'آپ کے ختمہ میں آخری نشان لگائے ٢٤ گھنٹے گزر چکے ہیں۔ آج اپنے دل کو قرآن کے نور سے منور کریں، چاہے ایک ہی صفحہ پڑھیں — ﴿فَاقْرَؤُوا مَا تَيَسَّرَ مِنَ الْقُرْآنِ﴾۔',
+      'مرّت ٢٤ ساعة منذ آخر علامة في «$khatmaName». لا تحرم قلبك نور القرآن اليوم ولو بصفحة واحدة — ﴿فَاقْرَؤُوا مَا تَيَسَّرَ مِنَ الْقُرْآنِ﴾.',
+      '24 hours have passed since you last marked progress in "$khatmaName". Illuminate your heart with the Quran today, even with a single page — "So recite what is easy for you of the Quran."',
+      '«$khatmaName» میں آخری نشان لگائے ٢٤ گھنٹے گزر چکے ہیں۔ آج اپنے دل کو قرآن کے نور سے منور کریں، چاہے ایک ہی صفحہ پڑھیں — ﴿فَاقْرَؤُوا مَا تَيَسَّرَ مِنَ الْقُرْآنِ﴾۔',
     );
 
     try {
@@ -138,6 +170,150 @@ class MushafSystemService {
       await _channel.invokeMethod<bool>('cancelKhatmaReminder');
     } catch (_) {
       // Ignore in headless/test environments
+    }
+  }
+
+  String get _snooze30Label => tr('غفوة ٣٠ د', 'Snooze 30m', '٣٠ منٹ مؤخر');
+  String get _snooze60Label => tr('غفوة ساعة', 'Snooze 1h', '١ گھنٹہ مؤخر');
+
+  ({String title, String body, String id, int page, int surahId})
+  _surahReminderContent(int surahId) {
+    if (surahId == surahKahfId) {
+      return (
+        id: surahKahfReminderId,
+        page: surahKahfPage,
+        surahId: surahKahfId,
+        title: tr(
+          'نور الجمعة: سورة الكهف ✨',
+          'Friday Light: Surah Al-Kahf ✨',
+          'جمعہ کا نور: سورۃ الکہف ✨',
+        ),
+        body: tr(
+          'لا تنسَ قراءة سورة الكهف اليوم — «من قرأ سورة الكهف في يوم الجمعة أضاء له من النور ما بين الجمعتين». اضغط لفتح السورة مباشرة.',
+          'Remember to recite Surah Al-Kahf this Friday — "Whoever reads Surah Al-Kahf on Friday will have a light shining for him between the two Fridays." Tap to open directly.',
+          'آج جمعہ کے دن سورۃ الکہف کی تلاوت نہ بھولیں — سیدھا سورۃ کھولنے کے لیے ٹیپ کریں۔',
+        ),
+      );
+    }
+    return (
+      id: surahMulkReminderId,
+      page: surahMulkPage,
+      surahId: surahMulkId,
+      title: tr(
+        'ورد الليلة: سورة الملك 🌙',
+        'Nightly Reading: Surah Al-Mulk 🌙',
+        'رات کا ورد: سورۃ الملک 🌙',
+      ),
+      body: tr(
+        'المانعة المنجية قبل النوم — خصّص دقائق لتلاوة سورة الملك الليلة. اضغط لفتح السورة مباشرة.',
+        'Recite Surah Al-Mulk tonight before sleep — the protector and intercessor. Tap to open Surah Al-Mulk directly.',
+        'سونے سے پہلے سورۃ الملک کی تلاوت کے لیے چند منٹ نکالیں — سیدھا سورۃ کھولنے کے لیے ٹیپ کریں۔',
+      ),
+    );
+  }
+
+  /// Schedules or cancels the recurring nightly Surah Al-Mulk reminder.
+  Future<bool> syncAlMulkReminder({
+    required bool enabled,
+    required int hour,
+    required int minute,
+  }) async {
+    final content = _surahReminderContent(surahMulkId);
+    try {
+      if (!enabled) {
+        final ok = await _channel.invokeMethod<bool>('cancelSurahReminder', {
+          'id': content.id,
+        });
+        return ok ?? true;
+      }
+      final ok = await _channel.invokeMethod<bool>('scheduleSurahReminder', {
+        'id': content.id,
+        'title': content.title,
+        'body': content.body,
+        'hour': hour.clamp(0, 23),
+        'minute': minute.clamp(0, 59),
+        'targetPage': content.page,
+        'surahId': content.surahId,
+        'snooze30Label': _snooze30Label,
+        'snooze60Label': _snooze60Label,
+      });
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Schedules or cancels the recurring Friday Surah Al-Kahf reminder.
+  Future<bool> syncAlKahfReminder({
+    required bool enabled,
+    required int hour,
+    required int minute,
+  }) async {
+    final content = _surahReminderContent(surahKahfId);
+    try {
+      if (!enabled) {
+        final ok = await _channel.invokeMethod<bool>('cancelSurahReminder', {
+          'id': content.id,
+        });
+        return ok ?? true;
+      }
+      final ok = await _channel.invokeMethod<bool>('scheduleSurahReminder', {
+        'id': content.id,
+        'title': content.title,
+        'body': content.body,
+        'hour': hour.clamp(0, 23),
+        'minute': minute.clamp(0, 59),
+        'weekday': fridayWeekday,
+        'targetPage': content.page,
+        'surahId': content.surahId,
+        'snooze30Label': _snooze30Label,
+        'snooze60Label': _snooze60Label,
+      });
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Schedules a one-shot snoozed Surah reminder [delayMinutes] from now.
+  Future<bool> snoozeSurahReminder({
+    required int surahId,
+    int delayMinutes = 30,
+  }) async {
+    final content = _surahReminderContent(surahId);
+    try {
+      final ok = await _channel.invokeMethod<bool>('snoozeSurahReminder', {
+        'id': content.id,
+        'title': content.title,
+        'body': content.body,
+        'delayMinutes': delayMinutes.clamp(1, 360),
+        'targetPage': content.page,
+        'surahId': content.surahId,
+        'snooze30Label': _snooze30Label,
+        'snooze60Label': _snooze60Label,
+      });
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Consumes a pending Surah notification tap captured on cold app launch.
+  Future<({int page, int surahId})?> consumePendingNotificationPage() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>(
+        'consumePendingNotificationPage',
+      );
+      if (res is Map && res['page'] is num) {
+        final page = (res['page'] as num).toInt().clamp(1, 604);
+        final surahId = res['surahId'] is num
+            ? (res['surahId'] as num).toInt()
+            : 0;
+        return (page: page, surahId: surahId);
+      }
+      return null;
+    } catch (_) {
+      return null;
     }
   }
 

@@ -1,6 +1,7 @@
 import AVFoundation
 import Flutter
 import PhotosUI
+import StoreKit
 import UIKit
 import UserNotifications
 
@@ -8,6 +9,7 @@ import UserNotifications
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
   private var audioChannel: FlutterMethodChannel?
   private var systemChannel: FlutterMethodChannel?
+  private var pendingNotificationTarget: [String: Int]?
   private var videoGenerationCancelled: Bool = false
   private weak var activeVideoExporter: AVAssetExportSession?
   private var pendingImagePickerResult: FlutterResult?
@@ -37,6 +39,68 @@ import UserNotifications
     } else {
       completionHandler([.alert, .sound])
     }
+  }
+
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    let content = response.notification.request.content
+    let userInfo = content.userInfo
+    let actionId = response.actionIdentifier
+
+    if actionId == "SNOOZE_30M" || actionId == "SNOOZE_60M" {
+      let delaySeconds: TimeInterval = (actionId == "SNOOZE_60M") ? 3600.0 : 1800.0
+      let reminderId = (userInfo["reminderId"] as? String) ?? response.notification.request.identifier
+      let snoozeContent = UNMutableNotificationContent()
+      snoozeContent.title = content.title
+      snoozeContent.body = content.body
+      snoozeContent.sound = .default
+      snoozeContent.categoryIdentifier = "SURAH_REMINDER_CATEGORY"
+      snoozeContent.userInfo = userInfo
+
+      let trigger = UNTimeIntervalNotificationTrigger(
+        timeInterval: delaySeconds,
+        repeats: false
+      )
+      let req = UNNotificationRequest(
+        identifier: "\(reminderId)_snooze",
+        content: snoozeContent,
+        trigger: trigger
+      )
+      center.add(req, withCompletionHandler: nil)
+    } else if actionId == UNNotificationDefaultActionIdentifier {
+      if let targetPage = userInfo["targetPage"] as? Int {
+        let surahId = (userInfo["surahId"] as? Int) ?? 0
+        let payload: [String: Int] = ["page": targetPage, "surahId": surahId]
+        self.pendingNotificationTarget = payload
+        DispatchQueue.main.async { [weak self] in
+          self?.systemChannel?.invokeMethod("onNotificationPageTap", arguments: payload)
+        }
+      }
+    }
+    completionHandler()
+  }
+
+  private func registerSurahReminderCategory(snooze30Label: String, snooze60Label: String) {
+    let snooze30 = UNNotificationAction(
+      identifier: "SNOOZE_30M",
+      title: snooze30Label,
+      options: []
+    )
+    let snooze60 = UNNotificationAction(
+      identifier: "SNOOZE_60M",
+      title: snooze60Label,
+      options: []
+    )
+    let category = UNNotificationCategory(
+      identifier: "SURAH_REMINDER_CATEGORY",
+      actions: [snooze30, snooze60],
+      intentIdentifiers: [],
+      options: []
+    )
+    UNUserNotificationCenter.current().setNotificationCategories([category])
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -156,6 +220,126 @@ import UserNotifications
       )
       result(true)
 
+    case "scheduleSurahReminder":
+      guard let args = call.arguments as? [String: Any],
+            let reminderId = args["id"] as? String,
+            let title = args["title"] as? String,
+            let body = args["body"] as? String,
+            let hour = args["hour"] as? Int,
+            let minute = args["minute"] as? Int,
+            let targetPage = args["targetPage"] as? Int else {
+        result(false)
+        return
+      }
+      let weekday = args["weekday"] as? Int
+      let surahId = (args["surahId"] as? Int) ?? 0
+      let snooze30Label = (args["snooze30Label"] as? String) ?? "Snooze 30m"
+      let snooze60Label = (args["snooze60Label"] as? String) ?? "Snooze 1h"
+      let center = UNUserNotificationCenter.current()
+      center.requestAuthorization(options: [.alert, .sound, .badge]) { [weak self] granted, _ in
+        guard granted else {
+          result(false)
+          return
+        }
+        self?.registerSurahReminderCategory(
+          snooze30Label: snooze30Label,
+          snooze60Label: snooze60Label
+        )
+        center.removePendingNotificationRequests(withIdentifiers: [reminderId])
+
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.categoryIdentifier = "SURAH_REMINDER_CATEGORY"
+        content.userInfo = [
+          "reminderId": reminderId,
+          "targetPage": targetPage,
+          "surahId": surahId,
+        ]
+
+        var comps = DateComponents()
+        comps.hour = hour
+        comps.minute = minute
+        if let wd = weekday, wd >= 1 && wd <= 7 {
+          comps.weekday = wd
+        }
+
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
+        let req = UNNotificationRequest(
+          identifier: reminderId,
+          content: content,
+          trigger: trigger
+        )
+        center.add(req, withCompletionHandler: nil)
+        result(true)
+      }
+
+    case "cancelSurahReminder":
+      guard let args = call.arguments as? [String: Any],
+            let reminderId = args["id"] as? String else {
+        result(false)
+        return
+      }
+      UNUserNotificationCenter.current().removePendingNotificationRequests(
+        withIdentifiers: [reminderId, "\(reminderId)_snooze"]
+      )
+      result(true)
+
+    case "snoozeSurahReminder":
+      guard let args = call.arguments as? [String: Any],
+            let reminderId = args["id"] as? String,
+            let title = args["title"] as? String,
+            let body = args["body"] as? String,
+            let targetPage = args["targetPage"] as? Int else {
+        result(false)
+        return
+      }
+      let delayMinutes = max((args["delayMinutes"] as? Int) ?? 30, 1)
+      let surahId = (args["surahId"] as? Int) ?? 0
+      let snooze30Label = (args["snooze30Label"] as? String) ?? "Snooze 30m"
+      let snooze60Label = (args["snooze60Label"] as? String) ?? "Snooze 1h"
+      let center = UNUserNotificationCenter.current()
+      center.requestAuthorization(options: [.alert, .sound, .badge]) { [weak self] granted, _ in
+        guard granted else {
+          result(false)
+          return
+        }
+        self?.registerSurahReminderCategory(
+          snooze30Label: snooze30Label,
+          snooze60Label: snooze60Label
+        )
+        center.removePendingNotificationRequests(withIdentifiers: ["\(reminderId)_snooze"])
+
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.categoryIdentifier = "SURAH_REMINDER_CATEGORY"
+        content.userInfo = [
+          "reminderId": reminderId,
+          "targetPage": targetPage,
+          "surahId": surahId,
+        ]
+
+        let trigger = UNTimeIntervalNotificationTrigger(
+          timeInterval: Double(delayMinutes * 60),
+          repeats: false
+        )
+        let req = UNNotificationRequest(
+          identifier: "\(reminderId)_snooze",
+          content: content,
+          trigger: trigger
+        )
+        center.add(req, withCompletionHandler: nil)
+        result(true)
+      }
+
+    case "consumePendingNotificationPage":
+      let target = self.pendingNotificationTarget
+      self.pendingNotificationTarget = nil
+      result(target)
+
     case "testKhatmaReminder":
       guard let args = call.arguments as? [String: Any],
             let title = args["title"] as? String,
@@ -240,6 +424,26 @@ import UserNotifications
     case "pickBackgroundImage":
       DispatchQueue.main.async { [weak self] in
         self?.presentBackgroundImagePicker(result: result)
+      }
+
+    case "requestInAppReview":
+      DispatchQueue.main.async {
+        let scene = UIApplication.shared.connectedScenes
+          .compactMap { $0 as? UIWindowScene }
+          .first { $0.activationState == .foregroundActive }
+          ?? UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first
+        guard let windowScene = scene else {
+          result(false)
+          return
+        }
+        if #available(iOS 16.0, *) {
+          AppStore.requestReview(in: windowScene)
+        } else {
+          SKStoreReviewController.requestReview(in: windowScene)
+        }
+        result(true)
       }
 
     default:

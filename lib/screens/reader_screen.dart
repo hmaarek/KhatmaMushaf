@@ -1,20 +1,25 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../l10n/l10n.dart';
+import '../models/khatma_models.dart';
 import '../models/mushaf_models.dart';
+import '../services/mushaf_system_service.dart';
 import '../services/quran_audio_service.dart';
 import '../state/mushaf_controller.dart';
+import '../theme/mushaf_theme.dart';
+import '../utils/mushaf_layout_utils.dart';
 import '../widgets/mushaf_page_widget.dart';
 import '../widgets/reader_hud_overlay.dart';
 import '../widgets/surah_header_banner.dart';
+import '../widgets/tablet_mushaf_frame.dart';
 import 'ayah_explanation_sheet.dart';
 import 'bookmarks_sheet.dart';
 import 'index_sheet.dart';
 import 'khatma_sheet.dart';
 import 'onboarding_screen.dart';
-import 'khatma_share_cards.dart';
 import 'search_sheet.dart';
 import 'settings_sheet.dart';
 import 'share_ayah_sheet.dart';
@@ -28,15 +33,115 @@ class ReaderScreen extends StatefulWidget {
   State<ReaderScreen> createState() => _ReaderScreenState();
 }
 
-class _ReaderScreenState extends State<ReaderScreen> {
+class _ReaderScreenState extends State<ReaderScreen>
+    with WidgetsBindingObserver {
+  static const Duration _minBackgroundGapForNewSession = Duration(seconds: 10);
+
   bool _isCurrentPageZoomed = false;
   bool _showIstiadhahBanner = false;
   Timer? _istiadhahTimer;
+  Timer? _resumeReviewTimer;
+  bool _wasBackgrounded = false;
+  DateTime? _backgroundedAt;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    MushafSystemService.instance.onNotificationPageTap =
+        _handleNotificationSurahTap;
+  }
 
   @override
   void dispose() {
+    if (MushafSystemService.instance.onNotificationPageTap ==
+        _handleNotificationSurahTap) {
+      MushafSystemService.instance.onNotificationPageTap = null;
+    }
+    WidgetsBinding.instance.removeObserver(this);
     _istiadhahTimer?.cancel();
+    _resumeReviewTimer?.cancel();
     super.dispose();
+  }
+
+  void _handleNotificationSurahTap(int page, int surahId) {
+    if (!mounted) return;
+    _istiadhahTimer?.cancel();
+    if (_showIstiadhahBanner) {
+      setState(() => _showIstiadhahBanner = false);
+    }
+    widget.controller.goToPage(page);
+    _showSurahReminderOpenedSnackBar(surahId);
+  }
+
+  void _showSurahReminderOpenedSnackBar(int surahId) {
+    if (!mounted) return;
+    final theme = widget.controller.theme;
+    final isKahf = surahId == MushafSystemService.surahKahfId;
+    final surahLabel = isKahf
+        ? tr('سورة الكهف', 'Surah Al-Kahf', 'سورۃ الکہف')
+        : tr('سورة الملك', 'Surah Al-Mulk', 'سورۃ الملک');
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 5),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: theme.hudSurface,
+          content: Directionality(
+            textDirection: L10n.dir,
+            child: Text(
+              tr(
+                'تم فتح $surahLabel مباشرة',
+                'Opened $surahLabel directly',
+                '$surahLabel براہِ راست کھولی گئی',
+              ),
+              style: TextStyle(color: theme.hudText, fontWeight: FontWeight.w700),
+            ),
+          ),
+          action: SnackBarAction(
+            label: tr('غفوة ٣٠ د', 'Snooze 30m', '٣٠ منٹ مؤخر'),
+            textColor: theme.ornamentPrimary,
+            onPressed: () async {
+              await widget.controller.snoozeSurahReminder(
+                surahId > 0 ? surahId : MushafSystemService.surahMulkId,
+                delayMinutes: 30,
+              );
+            },
+          ),
+        ),
+      );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _wasBackgrounded = true;
+      _backgroundedAt ??= DateTime.now();
+      _resumeReviewTimer?.cancel();
+    } else if (state == AppLifecycleState.resumed && _wasBackgrounded) {
+      final elapsed = _backgroundedAt != null
+          ? DateTime.now().difference(_backgroundedAt!)
+          : Duration.zero;
+      _wasBackgrounded = false;
+      _backgroundedAt = null;
+
+      if (elapsed >= _minBackgroundGapForNewSession &&
+          widget.controller.isInitialized &&
+          widget.controller.languageChosen &&
+          widget.controller.hasCompletedOnboarding) {
+        final shouldPrompt = widget.controller.recordForegroundReadingSession();
+        if (shouldPrompt) {
+          _resumeReviewTimer?.cancel();
+          _resumeReviewTimer = Timer(const Duration(milliseconds: 700), () {
+            if (!mounted || _showIstiadhahBanner) return;
+            final route = ModalRoute.of(context);
+            if (route != null && !route.isCurrent) return;
+            unawaited(widget.controller.triggerAutoInAppReview());
+          });
+        }
+      }
+    }
   }
 
   Future<void> _startStartupSequence() async {
@@ -48,6 +153,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (!widget.controller.hasCompletedOnboarding) {
       await showOnboardingIntro(context, controller: widget.controller);
       if (!mounted) return;
+    }
+    final deepLink = widget.controller.consumePendingDeepLinkSurah();
+    if (deepLink != null) {
+      widget.controller.goToPage(deepLink.page);
+      _showSurahReminderOpenedSnackBar(deepLink.surahId);
+      return;
     }
     setState(() {
       _showIstiadhahBanner = true;
@@ -179,16 +290,19 @@ class _ReaderScreenState extends State<ReaderScreen> {
     }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      if (widget.controller.shouldShowRateAppDialog) {
-        widget.controller.markRatePromptCheckedThisSession();
-        await showRateAppDialog(context, controller: widget.controller);
-        if (!mounted) return;
-      }
       if (widget.controller.askKhatmaOnStartup) {
         await showStartupKhatmaPromptDialog(
           context,
           controller: widget.controller,
         );
+        if (!mounted) return;
+      }
+      if (widget.controller.shouldShowRateAppDialog) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        if (!mounted) return;
+        final route = ModalRoute.of(context);
+        if (route != null && !route.isCurrent) return;
+        await widget.controller.triggerAutoInAppReview();
       }
     });
   }
@@ -262,37 +376,69 @@ class _ReaderScreenState extends State<ReaderScreen> {
             backgroundColor: theme.scaffoldBackground,
             body: Stack(
               children: [
-                // 604-page navigation: RTL side-flipping PageView, or a
-                // continuous smooth vertical scroll (configurable in settings)
+                // 604-page navigation:
+                // - Two-page open-book spread on landscape tablets, Android Fold, and iPhone Duo
+                // - Continuous vertical scroll or RTL side-flipping PageView on phones & portrait tablets
                 SafeArea(
-                  child: widget.controller.verticalScroll
-                      ? _VerticalMushafScroller(
+                  child: LayoutBuilder(
+                    builder: (context, viewportConstraints) {
+                      final layout = MushafViewportLayout.resolve(
+                        context,
+                        viewportConstraints,
+                        allowTwoPageSpread:
+                            widget.controller.twoPageSpreadOnLargeScreens,
+                        allowOrnateBorder:
+                            widget.controller.ornateTabletBorderEnabled,
+                      );
+
+                      if (layout.useTwoPageSpread) {
+                        return _SpreadMushafPager(
+                          controller: widget.controller,
+                          layout: layout,
+                          locked: _isCurrentPageZoomed,
+                          pageBuilder: (context, pageNum, side) =>
+                              _buildMushafPage(
+                                context,
+                                pageNum,
+                                ornateTabletFrame: layout.useOrnateTabletBorder,
+                                spreadSide: side,
+                              ),
+                        );
+                      }
+
+                      if (widget.controller.verticalScroll) {
+                        return _VerticalMushafScroller(
                           controller: widget.controller,
                           locked: _isCurrentPageZoomed,
                           pageBuilder: (context, pageNum) => _buildMushafPage(
                             context,
                             pageNum,
                             embedded: true,
+                            ornateTabletFrame: layout.useOrnateTabletBorder,
                           ),
-                        )
-                      : Directionality(
-                          textDirection: TextDirection.rtl,
-                          child: PageView.builder(
-                            controller: widget.controller.pageController,
-                            physics: _isCurrentPageZoomed
-                                ? const NeverScrollableScrollPhysics()
-                                : const PageScrollPhysics(),
-                            itemCount: 604,
-                            onPageChanged: (idx) {
-                              if (_isCurrentPageZoomed) {
-                                setState(() => _isCurrentPageZoomed = false);
-                              }
-                              widget.controller.onPageChanged(idx);
-                            },
-                            itemBuilder: (context, index) =>
-                                _buildMushafPage(context, index + 1),
-                          ),
+                        );
+                      }
+
+                      return _SingleMushafPager(
+                        controller: widget.controller,
+                        locked: _isCurrentPageZoomed,
+                        isLandscape:
+                            (layout.isTablet || layout.isFoldableUnfolded) &&
+                            viewportConstraints.maxWidth >
+                                viewportConstraints.maxHeight,
+                        onResetZoom: () {
+                          if (_isCurrentPageZoomed) {
+                            setState(() => _isCurrentPageZoomed = false);
+                          }
+                        },
+                        pageBuilder: (context, pageNum) => _buildMushafPage(
+                          context,
+                          pageNum,
+                          ornateTabletFrame: layout.useOrnateTabletBorder,
                         ),
+                      );
+                    },
+                  ),
                 ),
 
                 // Floating Word Pronunciation & Full Ayah Audio Bar
@@ -326,6 +472,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     context,
                     KhatmaSheet(controller: widget.controller),
                   ),
+                  onOpenKhatmaSwitcher: () => _showQuickKhatmaSwitcher(context),
                   onOpenSettings: () => _openModalSheet(
                     context,
                     SettingsSheet(controller: widget.controller),
@@ -377,14 +524,19 @@ class _ReaderScreenState extends State<ReaderScreen> {
     BuildContext context,
     int pageNum, {
     bool embedded = false,
+    bool ornateTabletFrame = false,
+    MushafSpreadSide spreadSide = MushafSpreadSide.single,
   }) {
     return MushafPageWidget(
       pageNumber: pageNum,
       controller: widget.controller,
       scrollEmbedded: embedded,
+      ornateTabletFrame: ornateTabletFrame,
+      spreadSide: spreadSide,
       onCenterTap: widget.controller.toggleHud,
       onWordTap: (word) => _handleWordSingleTap(context, word),
       onVerseMarkerTap: (word) => _handleVerseMarkerTap(word),
+      onKhatmaBadgeTap: (matches) => _handleKhatmaBadgeTap(context, matches),
       onZoomChanged: (zoomed) {
         if (_isCurrentPageZoomed != zoomed) {
           setState(() => _isCurrentPageZoomed = zoomed);
@@ -650,10 +802,29 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (selected == null || selected == widget.controller.selectedReciter) {
       return;
     }
-    widget.controller.setSelectedReciter(selected);
+    _selectReciterAndReplay(
+      selected,
+      replaySurahId: replaySurahId,
+      replayAyahNumber: replayAyahNumber,
+      keepActiveWord: keepActiveWord,
+      forceReplay: false,
+    );
+  }
+
+  void _selectReciterAndReplay(
+    QuranReciter reciter, {
+    int? replaySurahId,
+    int? replayAyahNumber,
+    bool keepActiveWord = false,
+    bool forceReplay = false,
+  }) {
+    final changed = reciter != widget.controller.selectedReciter;
+    if (changed) {
+      widget.controller.setSelectedReciter(reciter);
+    }
     if (replaySurahId != null &&
         replayAyahNumber != null &&
-        widget.controller.audioService.isPlayingAyah) {
+        (forceReplay || widget.controller.audioService.isPlayingAyah)) {
       unawaited(
         widget.controller.playAyahAudio(
           replaySurahId,
@@ -662,6 +833,153 @@ class _ReaderScreenState extends State<ReaderScreen> {
         ),
       );
     }
+  }
+
+  /// Clearly visible horizontal chip bar displaying all available reciters so
+  /// users immediately discover multiple reciters without hunting for a dropdown.
+  Widget _buildInlineReciterSelector(
+    BuildContext context, {
+    required int? replaySurahId,
+    required int? replayAyahNumber,
+    required bool keepActiveWord,
+    required bool replayOnTap,
+    bool compact = false,
+  }) {
+    final theme = widget.controller.theme;
+    final current = widget.controller.selectedReciter;
+    final reciterCount = QuranReciter.values.length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.headphones_rounded,
+                  size: compact ? 14 : 16,
+                  color: theme.ornamentPrimary,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  tr(
+                    'القارئ (${L10n.n(reciterCount)} قرّاء):',
+                    'Reciter ($reciterCount reciters):',
+                    'قاری (${L10n.n(reciterCount)} قراء):',
+                  ),
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: compact ? 11 : 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => _showQuickReciterPicker(
+                context,
+                replaySurahId: replaySurahId,
+                replayAyahNumber: replayAyahNumber,
+                keepActiveWord: keepActiveWord,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      tr('عرض الكل', 'All', 'سب'),
+                      style: TextStyle(
+                        color: theme.ornamentPrimary,
+                        fontSize: compact ? 10.5 : 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: compact ? 15 : 16,
+                      color: theme.ornamentPrimary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: compact ? 5 : 6),
+        SizedBox(
+          height: compact ? 30 : 34,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: QuranReciter.values.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 6),
+            itemBuilder: (ctx, idx) {
+              final reciter = QuranReciter.values[idx];
+              final isSelected = reciter == current;
+              return InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  _selectReciterAndReplay(
+                    reciter,
+                    replaySurahId: replaySurahId,
+                    replayAyahNumber: replayAyahNumber,
+                    keepActiveWord: keepActiveWord,
+                    forceReplay: replayOnTap,
+                  );
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compact ? 10 : 12,
+                    vertical: compact ? 4 : 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? theme.ornamentPrimary
+                        : theme.pageBackground.withValues(alpha: 0.88),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: isSelected
+                          ? theme.ornamentPrimary
+                          : theme.ornamentPrimary.withValues(alpha: 0.45),
+                      width: isSelected ? 1.4 : 1.0,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isSelected) ...[
+                        const Icon(
+                          Icons.check_rounded,
+                          size: 13,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      Text(
+                        reciter.shortDisplayName,
+                        style: TextStyle(
+                          color: isSelected ? Colors.white : theme.glyphColor,
+                          fontSize: compact ? 11.5 : 12,
+                          fontWeight: isSelected
+                              ? FontWeight.w800
+                              : FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildFloatingPronunciationBar(BuildContext context) {
@@ -766,46 +1084,19 @@ class _ReaderScreenState extends State<ReaderScreen> {
                               const SizedBox(width: 4),
                             ],
                             Flexible(
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(6),
-                                onTap: () => _showQuickReciterPicker(
-                                  context,
-                                  replaySurahId: surahId,
-                                  replayAyahNumber: ayahNum,
-                                  keepActiveWord: activeWord != null,
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 2,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          audio.statusMessage ??
-                                              tr(
-                                                'القارئ: ${widget.controller.selectedReciter.shortDisplayName}',
-                                                'Reciter: ${widget.controller.selectedReciter.shortDisplayName}',
-                                                'قاری: ${widget.controller.selectedReciter.shortDisplayName}',
-                                              ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: theme.secondaryTextColor,
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 2),
-                                      Icon(
-                                        Icons.arrow_drop_down_rounded,
-                                        size: 16,
-                                        color: theme.ornamentPrimary,
-                                      ),
-                                    ],
-                                  ),
+                              child: Text(
+                                audio.statusMessage ??
+                                    tr(
+                                      'القارئ: ${widget.controller.selectedReciter.shortDisplayName}',
+                                      'Reciter: ${widget.controller.selectedReciter.shortDisplayName}',
+                                      'قاری: ${widget.controller.selectedReciter.shortDisplayName}',
+                                    ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: theme.secondaryTextColor,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
                             ),
@@ -825,6 +1116,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
                         widget.controller.stopAudio(clearSelection: true),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              // Always-visible horizontal reciter chip strip
+              _buildInlineReciterSelector(
+                context,
+                replaySurahId: surahId,
+                replayAyahNumber: ayahNum,
+                keepActiveWord: activeWord != null,
+                replayOnTap: true,
+                compact: true,
               ),
               const SizedBox(height: 8),
               Row(
@@ -1003,14 +1304,546 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
+  void _handleKhatmaBadgeTap(
+    BuildContext context,
+    List<({KhatmaRecord khatma, int slotNumber})> matches,
+  ) {
+    if (matches.isEmpty) return;
+    final theme = widget.controller.theme;
+    final currentActiveId = widget.controller.activeKhatma?.id;
+    final labelText = matches
+        .map((m) => '(${L10n.n(m.slotNumber)}) ${m.khatma.displayTitle}')
+        .join('  •  ');
+    final switchTarget = matches.firstWhere(
+      (m) => m.khatma.id != currentActiveId,
+      orElse: () => matches.first,
+    );
+    final canSwitch = switchTarget.khatma.id != currentActiveId;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 3),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: theme.hudSurface,
+          content: Directionality(
+            textDirection: L10n.dir,
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.flag_rounded,
+                  color: Color(0xFF2B8A62),
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    tr(
+                      'علامة الختمة: $labelText',
+                      'Khatma mark: $labelText',
+                      'ختمہ کا نشان: $labelText',
+                    ),
+                    style: TextStyle(
+                      color: theme.hudText,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          action: canSwitch
+              ? SnackBarAction(
+                  label: tr('تفعيل', 'Switch', 'منتخب کریں'),
+                  textColor: const Color(0xFF6AE0A7),
+                  onPressed: () {
+                    widget.controller.selectActiveKhatma(
+                      switchTarget.khatma.id,
+                    );
+                  },
+                )
+              : null,
+        ),
+      );
+  }
+
+  Future<void> _showQuickKhatmaSwitcher(BuildContext context) async {
+    final openKhatmas = widget.controller.activeKhatmas;
+    if (openKhatmas.isEmpty) {
+      _openModalSheet(context, KhatmaSheet(controller: widget.controller));
+      return;
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (sheetCtx) {
+        return ListenableBuilder(
+          listenable: widget.controller,
+          builder: (ctx, _) {
+            final theme = widget.controller.theme;
+            final list = widget.controller.activeKhatmas;
+            final focusedId = widget.controller.activeKhatma?.id;
+            final showSlots = list.length >= 2;
+
+            return Directionality(
+              textDirection: L10n.dir,
+              child: Container(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.72,
+                ),
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+                decoration: BoxDecoration(
+                  color: theme.pageBackground,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(22),
+                  ),
+                  border: Border.all(color: theme.pageOuterBorder, width: 1.4),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: theme.secondaryTextColor.withValues(
+                              alpha: 0.35,
+                            ),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.workspace_premium_rounded,
+                                color: Color(0xFF2B8A62),
+                                size: 22,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                tr(
+                                  'الختمات المفتوحة (${L10n.n(list.length)})',
+                                  'Open Khatmas (${L10n.n(list.length)})',
+                                  'جاری ختمے (${L10n.n(list.length)})',
+                                ),
+                                style: TextStyle(
+                                  color: theme.glyphColor,
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                          TextButton.icon(
+                            onPressed: () {
+                              Navigator.of(sheetCtx).pop();
+                              _openModalSheet(
+                                context,
+                                KhatmaSheet(controller: widget.controller),
+                              );
+                            },
+                            icon: Icon(
+                              Icons.tune_rounded,
+                              size: 16,
+                              color: theme.ornamentPrimary,
+                            ),
+                            label: Text(
+                              tr('التفاصيل', 'Details', 'تفصیلات'),
+                              style: TextStyle(
+                                color: theme.ornamentPrimary,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Flexible(
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: list.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: 8),
+                          itemBuilder: (_, idx) {
+                            final k = list[idx];
+                            final slot = idx + 1;
+                            final isFocused = k.id == focusedId;
+                            final mark = k.currentMark;
+                            final pct = (k.progressRatio * 100).clamp(
+                              0.0,
+                              100.0,
+                            );
+                            final surahLabel = mark != null
+                                ? _enSurah(mark.surahId, mark.surahNameArabic)
+                                : null;
+
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () {
+                                Navigator.of(sheetCtx).pop();
+                                widget.controller.selectActiveKhatma(
+                                  k.id,
+                                  jumpToMark: true,
+                                );
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 11,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isFocused
+                                      ? const Color(
+                                          0xFF2B8A62,
+                                        ).withValues(alpha: 0.12)
+                                      : theme.ornamentFill,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: isFocused
+                                        ? const Color(0xFF2B8A62)
+                                        : theme.pageInnerBorder,
+                                    width: isFocused ? 1.6 : 1.0,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    if (showSlots) ...[
+                                      Container(
+                                        width: 28,
+                                        height: 28,
+                                        alignment: Alignment.center,
+                                        decoration: const BoxDecoration(
+                                          color: Color(0xFF1F7A53),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: Text(
+                                          L10n.n(slot),
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                    ] else ...[
+                                      Container(
+                                        width: 28,
+                                        height: 28,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: const Color(
+                                            0xFF2B8A62,
+                                          ).withValues(alpha: 0.16),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Icons.flag_rounded,
+                                          size: 16,
+                                          color: Color(0xFF1F7A53),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                    ],
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  k.displayTitle,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: theme.glyphColor,
+                                                    fontSize: 14.5,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                              ),
+                                              if (isFocused) ...[
+                                                const SizedBox(width: 6),
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 2,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(
+                                                      0xFF2B8A62,
+                                                    ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          6,
+                                                        ),
+                                                  ),
+                                                  child: Text(
+                                                    tr(
+                                                      'النشطة',
+                                                      'Active',
+                                                      'فعال',
+                                                    ),
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 10,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            mark != null
+                                                ? tr(
+                                                    'سورة ${mark.surahNameArabic} • آية ${L10n.n(mark.ayahNumber)} • ص ${L10n.n(mark.pageNumber)} (${L10n.n(pct.toStringAsFixed(0))}٪)',
+                                                    'Surah $surahLabel • Ayah ${mark.ayahNumber} • p. ${mark.pageNumber} (${pct.toStringAsFixed(0)}%)',
+                                                    'سورۃ ${mark.surahNameArabic} • آیت ${L10n.n(mark.ayahNumber)} • ص ${L10n.n(mark.pageNumber)} (${L10n.n(pct.toStringAsFixed(0))}٪)',
+                                                  )
+                                                : tr(
+                                                    'البداية • سورة الفاتحة (ص ١)',
+                                                    'Start • Surah Al-Fatihah (p. 1)',
+                                                    'آغاز • سورۃ الفاتحہ (ص ١)',
+                                                  ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: theme.secondaryTextColor,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      tooltip: tr(
+                                        'إعادة تسمية',
+                                        'Rename',
+                                        'نام تبدیل کریں',
+                                      ),
+                                      icon: Icon(
+                                        Icons.edit_outlined,
+                                        size: 18,
+                                        color: theme.ornamentPrimary,
+                                      ),
+                                      onPressed: () async {
+                                        await showRenameKhatmaDialog(
+                                          ctx,
+                                          controller: widget.controller,
+                                          khatma: k,
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF2B8A62),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 11,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                              ),
+                              onPressed: () async {
+                                Navigator.of(sheetCtx).pop();
+                                await showStartNewKhatmaDialog(
+                                  context,
+                                  controller: widget.controller,
+                                );
+                              },
+                              icon: const Icon(Icons.add_rounded, size: 19),
+                              label: Text(
+                                tr(
+                                  'بدء ختمة جديدة',
+                                  'New Khatma',
+                                  'نیا ختمہ شروع کریں',
+                                ),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: theme.glyphColor,
+                              side: BorderSide(color: theme.pageInnerBorder),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 11,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(11),
+                              ),
+                            ),
+                            onPressed: () {
+                              Navigator.of(sheetCtx).pop();
+                              _openModalSheet(
+                                context,
+                                KhatmaSheet(controller: widget.controller),
+                              );
+                            },
+                            icon: const Icon(
+                              Icons.workspace_premium_outlined,
+                              size: 18,
+                            ),
+                            label: Text(
+                              tr('كل الختمات', 'All Khatmas', 'تمام ختمے'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Future<void> _handleCompleteKhatmaFromLastPage(BuildContext context) async {
-    if (widget.controller.activeKhatma == null) {
+    final openKhatmas = widget.controller.activeKhatmas;
+    if (openKhatmas.isEmpty) {
       final confirmed = await _showNoActiveKhatmaConfirmationDialog(context);
       if (!context.mounted || !confirmed) return;
+      final completed = await widget.controller.completeActiveKhatma(
+        createIfNone: true,
+      );
+      if (!context.mounted || completed == null) return;
+      await showKhatmaReportModal(
+        context,
+        controller: widget.controller,
+        khatma: completed,
+        isJustCompletedCelebration: true,
+      );
+      return;
+    }
+
+    int? targetId = widget.controller.activeKhatma?.id;
+    if (openKhatmas.length >= 2) {
+      final theme = widget.controller.theme;
+      targetId = await showDialog<int>(
+        context: context,
+        builder: (dialogCtx) {
+          return Directionality(
+            textDirection: L10n.dir,
+            child: AlertDialog(
+              backgroundColor: theme.pageBackground,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: BorderSide(color: theme.pageOuterBorder, width: 1.5),
+              ),
+              title: Text(
+                tr(
+                  'اختر الختمة المراد إتمامها',
+                  'Choose Khatma to Complete',
+                  'مکمل کرنے کے لیے ختمہ منتخب کریں',
+                ),
+                style: TextStyle(
+                  color: theme.glyphColor,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (int i = 0; i < openKhatmas.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 8),
+                    ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(
+                          color:
+                              openKhatmas[i].id ==
+                                  widget.controller.activeKhatma?.id
+                              ? const Color(0xFF2B8A62)
+                              : theme.pageInnerBorder,
+                        ),
+                      ),
+                      leading: CircleAvatar(
+                        radius: 14,
+                        backgroundColor: const Color(0xFF1F7A53),
+                        child: Text(
+                          L10n.n(i + 1),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                      title: Text(
+                        openKhatmas[i].displayTitle,
+                        style: TextStyle(
+                          color: theme.glyphColor,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                        ),
+                      ),
+                      onTap: () => Navigator.of(dialogCtx).pop(openKhatmas[i].id),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogCtx).pop(),
+                  child: Text(tr('إلغاء', 'Cancel', 'منسوخ')),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+      if (!context.mounted || targetId == null) return;
     }
 
     final completed = await widget.controller.completeActiveKhatma(
-      createIfNone: true,
+      khatmaId: targetId,
+      createIfNone: false,
     );
     if (!context.mounted || completed == null) return;
     await showKhatmaReportModal(
@@ -1134,9 +1967,19 @@ class _ReaderScreenState extends State<ReaderScreen> {
               ayah.verseKey,
             );
             final activeKhatma = widget.controller.activeKhatma;
-            final isCurrentKhatmaMark = widget.controller.isKhatmaCurrentVerse(
-              ayah.verseKey,
-            );
+            final openKhatmas = widget.controller.activeKhatmas;
+            final hasMultiKhatmas = openKhatmas.length >= 2;
+            final activeSlot = activeKhatma != null
+                ? widget.controller.openSlotNumberFor(activeKhatma.id)
+                : null;
+            final isFocusedKhatmaMark =
+                activeKhatma != null &&
+                activeKhatma.currentMark?.verseKey == ayah.verseKey;
+            final otherOpenKhatmas = activeKhatma != null
+                ? openKhatmas
+                      .where((k) => k.id != activeKhatma.id)
+                      .toList(growable: false)
+                : const <KhatmaRecord>[];
 
             final surahInfo = widget.controller.getSurahById(ayah.surahId);
             final ayahSurahName = surahInfo != null
@@ -1218,7 +2061,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       const SizedBox(height: 12),
 
                       // 1. Khatma Progress Mark Button at the TOP of the pop-up menu
-                      if (isCurrentKhatmaMark)
+                      if (isFocusedKhatmaMark)
                         OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
                             foregroundColor: theme.bookmarkRibbon,
@@ -1233,7 +2076,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                           ),
                           onPressed: () async {
                             final updated = await widget.controller
-                                .deleteCurrentKhatmaMark();
+                                .deleteCurrentKhatmaMark(activeKhatma.id);
                             if (!sheetCtx.mounted) return;
                             Navigator.of(sheetCtx).pop();
                             if (!context.mounted) return;
@@ -1250,12 +2093,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                     child: Text(
                                       prev != null
                                           ? tr(
-                                              'تم حذف علامة الختمة والعودة للموضع السابق: سورة ${prev.surahNameArabic} آية ${L10n.n(prev.ayahNumber)}',
-                                              'Khatma mark removed and returned to the previous position: Surah ${_enSurah(prev.surahId, prev.surahNameArabic)} ayah ${L10n.n(prev.ayahNumber)}',
+                                              'تم حذف علامة ${activeKhatma.displayTitle} والعودة للموضع السابق: سورة ${prev.surahNameArabic} آية ${L10n.n(prev.ayahNumber)}',
+                                              '${activeKhatma.displayTitle} mark removed; returned to Surah ${_enSurah(prev.surahId, prev.surahNameArabic)} ayah ${L10n.n(prev.ayahNumber)}',
+                                              '${activeKhatma.displayTitle} کا نشان ہٹا کر پچھلے مقام پر واپس آ گئے: سورۃ ${prev.surahNameArabic} آیت ${L10n.n(prev.ayahNumber)}',
                                             )
                                           : tr(
-                                              'تم حذف علامة الختمة الحالية',
-                                              'Current khatma mark removed',
+                                              'تم حذف علامة ${activeKhatma.displayTitle}',
+                                              '${activeKhatma.displayTitle} mark removed',
+                                              '${activeKhatma.displayTitle} کا نشان ہٹا دیا گیا',
                                             ),
                                       style: TextStyle(color: theme.hudText),
                                     ),
@@ -1265,10 +2110,17 @@ class _ReaderScreenState extends State<ReaderScreen> {
                           },
                           icon: const Icon(Icons.undo_rounded, size: 20),
                           label: Text(
-                            tr(
-                              'حذف علامة الختمة (العودة للموضع السابق)',
-                              'Remove khatma mark (return to previous)',
-                            ),
+                            hasMultiKhatmas && activeSlot != null
+                                ? tr(
+                                    'حذف علامة (${L10n.n(activeSlot)}) ${activeKhatma.displayTitle}',
+                                    'Remove mark for (${L10n.n(activeSlot)}) ${activeKhatma.displayTitle}',
+                                    '(${L10n.n(activeSlot)}) ${activeKhatma.displayTitle} کا نشان ہٹائیں',
+                                  )
+                                : tr(
+                                    'حذف علامة الختمة (العودة للموضع السابق)',
+                                    'Remove khatma mark (return to previous)',
+                                    'ختمہ کا نشان ہٹائیں (پچھلے مقام پر واپس)',
+                                  ),
                             textAlign: TextAlign.center,
                             style: const TextStyle(fontWeight: FontWeight.w800),
                           ),
@@ -1309,6 +2161,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
                             final res = await widget.controller.markKhatmaAyah(
                               ayah,
+                              khatmaId: activeKhatma?.id,
                             );
                             if (!sheetCtx.mounted) return;
                             Navigator.of(sheetCtx).pop();
@@ -1337,6 +2190,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                         tr(
                                           'تم تحديث علامة ${res.khatma.displayTitle} عند سورة ${ayah.surahNameArabic} آية ${L10n.n(ayah.ayahNumber)}',
                                           '${res.khatma.displayTitle} mark updated at Surah $ayahSurahName ayah ${L10n.n(ayah.ayahNumber)}',
+                                          '${res.khatma.displayTitle} کا نشان سورۃ ${ayah.surahNameArabic} آیت ${L10n.n(ayah.ayahNumber)} پر اپ ڈیٹ ہو گیا',
                                         ),
                                         style: TextStyle(color: theme.hudText),
                                       ),
@@ -1345,17 +2199,46 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                 );
                             }
                           },
-                          icon: const Icon(Icons.flag_rounded, size: 22),
+                          icon: hasMultiKhatmas && activeSlot != null
+                              ? Container(
+                                  width: 22,
+                                  height: 22,
+                                  alignment: Alignment.center,
+                                  decoration: const BoxDecoration(
+                                    color: Colors.white,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Text(
+                                    L10n.n(activeSlot),
+                                    style: const TextStyle(
+                                      color: Color(0xFF1F7A53),
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w900,
+                                      height: 1.0,
+                                    ),
+                                  ),
+                                )
+                              : const Icon(Icons.flag_rounded, size: 22),
                           label: Text(
                             activeKhatma != null
-                                ? tr(
-                                    'تحديد كعلامة الختمة الحالية (#${L10n.n(activeKhatma.serialNumber)})',
-                                    'Set as current khatma mark (#${L10n.n(activeKhatma.serialNumber)})',
-                                  )
+                                ? (hasMultiKhatmas
+                                      ? tr(
+                                          'تحديد علامة: ${activeKhatma.displayTitle}',
+                                          'Set mark for: ${activeKhatma.displayTitle}',
+                                          'نشان لگائیں: ${activeKhatma.displayTitle}',
+                                        )
+                                      : tr(
+                                          'تحديد كعلامة ${activeKhatma.displayTitle}',
+                                          'Set as ${activeKhatma.displayTitle} mark',
+                                          '${activeKhatma.displayTitle} کا نشان مقرر کریں',
+                                        ))
                                 : tr(
                                     'بدء ختمة جديدة وتحديد هذه الآية كعلامة',
                                     'Start a new khatma and mark this ayah',
+                                    'نیا ختمہ شروع کریں اور اس آیت پر نشان لگائیں',
                                   ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
                             style: const TextStyle(
                               fontSize: 15,
@@ -1363,6 +2246,222 @@ class _ReaderScreenState extends State<ReaderScreen> {
                             ),
                           ),
                         ),
+                      if (otherOpenKhatmas.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: theme.ornamentFill,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: theme.pageInnerBorder),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                tr(
+                                  'أو تحديث علامة ختمة أخرى مفتوحة:',
+                                  'Or update another open Khatma:',
+                                  'یا کسی اور جاری ختمہ کا نشان اپ ڈیٹ کریں:',
+                                ),
+                                style: TextStyle(
+                                  color: theme.secondaryTextColor,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  for (final other in otherOpenKhatmas)
+                                    Builder(
+                                      builder: (_) {
+                                        final slot =
+                                            widget.controller.openSlotNumberFor(
+                                              other.id,
+                                            ) ??
+                                            1;
+                                        final isMarkedHere =
+                                            other.currentMark?.verseKey ==
+                                            ayah.verseKey;
+                                        return InkWell(
+                                          borderRadius: BorderRadius.circular(
+                                            20,
+                                          ),
+                                          onTap: () async {
+                                            if (isMarkedHere) {
+                                              await widget.controller
+                                                  .deleteCurrentKhatmaMark(
+                                                    other.id,
+                                                  );
+                                              if (!sheetCtx.mounted) return;
+                                              Navigator.of(sheetCtx).pop();
+                                              if (!context.mounted) return;
+                                              ScaffoldMessenger.of(context)
+                                                ..hideCurrentSnackBar()
+                                                ..showSnackBar(
+                                                  SnackBar(
+                                                    duration: const Duration(
+                                                      milliseconds: 1600,
+                                                    ),
+                                                    behavior: SnackBarBehavior
+                                                        .floating,
+                                                    backgroundColor:
+                                                        theme.hudSurface,
+                                                    content: Directionality(
+                                                      textDirection: L10n.dir,
+                                                      child: Text(
+                                                        tr(
+                                                          'تم حذف علامة ${other.displayTitle}',
+                                                          '${other.displayTitle} mark removed',
+                                                          '${other.displayTitle} کا نشان ہٹا دیا گیا',
+                                                        ),
+                                                        style: TextStyle(
+                                                          color: theme.hudText,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                );
+                                              return;
+                                            }
+                                            final res = await widget.controller
+                                                .markKhatmaAyah(
+                                                  ayah,
+                                                  khatmaId: other.id,
+                                                );
+                                            if (!sheetCtx.mounted) return;
+                                            Navigator.of(sheetCtx).pop();
+                                            if (!context.mounted) return;
+                                            if (res.justCompleted) {
+                                              await showKhatmaReportModal(
+                                                context,
+                                                controller: widget.controller,
+                                                khatma: res.khatma,
+                                                isJustCompletedCelebration:
+                                                    true,
+                                              );
+                                            } else {
+                                              ScaffoldMessenger.of(context)
+                                                ..hideCurrentSnackBar()
+                                                ..showSnackBar(
+                                                  SnackBar(
+                                                    duration: const Duration(
+                                                      milliseconds: 1600,
+                                                    ),
+                                                    behavior: SnackBarBehavior
+                                                        .floating,
+                                                    backgroundColor:
+                                                        theme.hudSurface,
+                                                    content: Directionality(
+                                                      textDirection: L10n.dir,
+                                                      child: Text(
+                                                        tr(
+                                                          'تم تحديث علامة (${L10n.n(slot)}) ${res.khatma.displayTitle}',
+                                                          'Updated mark for (${L10n.n(slot)}) ${res.khatma.displayTitle}',
+                                                          '(${L10n.n(slot)}) ${res.khatma.displayTitle} کا نشان اپ ڈیٹ ہو گیا',
+                                                        ),
+                                                        style: TextStyle(
+                                                          color: theme.hudText,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                );
+                                            }
+                                          },
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 6,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: isMarkedHere
+                                                  ? theme.bookmarkRibbon
+                                                        .withValues(alpha: 0.12)
+                                                  : const Color(
+                                                      0xFF2B8A62,
+                                                    ).withValues(alpha: 0.12),
+                                              borderRadius:
+                                                  BorderRadius.circular(20),
+                                              border: Border.all(
+                                                color: isMarkedHere
+                                                    ? theme.bookmarkRibbon
+                                                    : const Color(0xFF2B8A62),
+                                              ),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Container(
+                                                  width: 19,
+                                                  height: 19,
+                                                  alignment: Alignment.center,
+                                                  decoration: BoxDecoration(
+                                                    color: isMarkedHere
+                                                        ? theme.bookmarkRibbon
+                                                        : const Color(
+                                                            0xFF1F7A53,
+                                                          ),
+                                                    shape: BoxShape.circle,
+                                                  ),
+                                                  child: Text(
+                                                    L10n.n(slot),
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.w900,
+                                                      height: 1.0,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 6),
+                                                ConstrainedBox(
+                                                  constraints:
+                                                      const BoxConstraints(
+                                                        maxWidth: 160,
+                                                      ),
+                                                  child: Text(
+                                                    isMarkedHere
+                                                        ? tr(
+                                                            'حذف: ${other.displayTitle}',
+                                                            'Remove: ${other.displayTitle}',
+                                                            'ہٹائیں: ${other.displayTitle}',
+                                                          )
+                                                        : other.displayTitle,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      color: isMarkedHere
+                                                          ? theme.bookmarkRibbon
+                                                          : const Color(
+                                                              0xFF1F7A53,
+                                                            ),
+                                                      fontSize: 12.5,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 12),
 
                       // 2. Word Pronunciation & Full Ayah Recitation Card
@@ -1532,88 +2631,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 8),
-                            // Quick Reciter Switcher right inside the Full Ayah menu
-                            InkWell(
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: () => _showQuickReciterPicker(
-                                sheetCtx,
-                                replaySurahId: ayah.surahId,
-                                replayAyahNumber: ayah.ayahNumber,
-                                keepActiveWord: tappedWord != null,
-                              ),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: theme.pageBackground.withValues(
-                                    alpha: 0.72,
-                                  ),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: theme.pageInnerBorder,
-                                  ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      Icons.headphones_rounded,
-                                      size: 17,
-                                      color: theme.ornamentPrimary,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        tr(
-                                          'القارئ: ${widget.controller.selectedReciter.shortDisplayName}',
-                                          'Reciter: ${widget.controller.selectedReciter.shortDisplayName}',
-                                          'قاری: ${widget.controller.selectedReciter.shortDisplayName}',
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: theme.glyphColor,
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 3,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: theme.ornamentPrimary.withValues(
-                                          alpha: 0.14,
-                                        ),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Text(
-                                            tr('تغيير', 'Change', 'تبدیل'),
-                                            style: TextStyle(
-                                              color: theme.ornamentPrimary,
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w800,
-                                            ),
-                                          ),
-                                          Icon(
-                                            Icons.keyboard_arrow_down_rounded,
-                                            size: 16,
-                                            color: theme.ornamentPrimary,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                            const SizedBox(height: 10),
+                            // Always-visible horizontal reciter switcher right inside the Ayah menu
+                            _buildInlineReciterSelector(
+                              sheetCtx,
+                              replaySurahId: ayah.surahId,
+                              replayAyahNumber: ayah.ayahNumber,
+                              keepActiveWord: tappedWord != null,
+                              replayOnTap: false,
                             ),
                             const SizedBox(height: 8),
                             InkWell(
@@ -2182,6 +3207,472 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (mounted && widget.controller.selectedVerseKey == verseKey) {
       widget.controller.selectVerse(null);
     }
+  }
+}
+
+/// Rotation-safe single-page RTL pager.
+/// Always initializes to [MushafController.currentPage] when mounted (preventing
+/// resets to Page 1 when rotating between Portrait and Landscape Two-Page Spread),
+/// and renders a realistic 3D page-turn animation when swiping in Landscape.
+class _SingleMushafPager extends StatefulWidget {
+  final MushafController controller;
+  final bool locked;
+  final bool isLandscape;
+  final VoidCallback onResetZoom;
+  final Widget Function(BuildContext context, int pageNumber) pageBuilder;
+
+  const _SingleMushafPager({
+    required this.controller,
+    required this.locked,
+    required this.isLandscape,
+    required this.onResetZoom,
+    required this.pageBuilder,
+  });
+
+  @override
+  State<_SingleMushafPager> createState() => _SingleMushafPagerState();
+}
+
+class _SingleMushafPagerState extends State<_SingleMushafPager> {
+  late final PageController _pageController;
+  double _currentPageOffset = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    final initialIdx = (widget.controller.currentPage - 1).clamp(0, 603);
+    _currentPageOffset = initialIdx.toDouble();
+    _pageController = PageController(initialPage: initialIdx)
+      ..addListener(_onScrollTick);
+    widget.controller.singlePageJumpHandler = _jumpToPage;
+  }
+
+  @override
+  void dispose() {
+    if (widget.controller.singlePageJumpHandler == _jumpToPage) {
+      widget.controller.singlePageJumpHandler = null;
+    }
+    _pageController.removeListener(_onScrollTick);
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _onScrollTick() {
+    if (!_pageController.hasClients) return;
+    final p = _pageController.page;
+    if (p != null && (p - _currentPageOffset).abs() > 0.0005) {
+      setState(() => _currentPageOffset = p);
+    }
+  }
+
+  void _jumpToPage(int page) {
+    if (!_pageController.hasClients) return;
+    final targetIdx = (page - 1).clamp(0, 603);
+    _pageController.jumpToPage(targetIdx);
+    setState(() => _currentPageOffset = targetIdx.toDouble());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final floorIdx = _currentPageOffset.floor().clamp(0, 603);
+    final t = (_currentPageOffset - floorIdx).clamp(0.0, 1.0);
+    final bool isTurningLandscape =
+        widget.isLandscape &&
+        floorIdx < 603 &&
+        t > 0.002 &&
+        t < 0.998;
+
+    final pageView = Directionality(
+      textDirection: TextDirection.rtl,
+      child: PageView.builder(
+        controller: _pageController,
+        physics: widget.locked
+            ? const NeverScrollableScrollPhysics()
+            : const PageScrollPhysics(),
+        itemCount: 604,
+        onPageChanged: (idx) {
+          widget.onResetZoom();
+          widget.controller.onPageChanged(idx);
+        },
+        itemBuilder: (context, index) => widget.pageBuilder(context, index + 1),
+      ),
+    );
+
+    // Always keep the PageView at index 0 of a constant Stack structure so
+    // Flutter never unmounts/recreates the PageView mid-drag when the 3D
+    // page-turn overlay activates on the first pixel of a swipe.
+    final int currentPageNum = floorIdx + 1;
+    final int nextPageNum = (floorIdx + 2).clamp(1, 604);
+    final double turnAngle = -t * (math.pi * 0.56);
+    final double leafFade = t > 0.80 ? (1.0 - (t - 0.80) / 0.20) : 1.0;
+    final double underShadowAlpha = (0.30 * (1.0 - t)).clamp(0.0, 0.30);
+    final double leafShadeAlpha = (0.20 * math.sin(t * math.pi)).clamp(
+      0.0,
+      0.20,
+    );
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Opacity(opacity: isTurningLandscape ? 0.0 : 1.0, child: pageView),
+        if (isTurningLandscape) ...[
+          // Underlying revealed next page with soft receding shadow
+          IgnorePointer(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                widget.pageBuilder(context, nextPageNum),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.centerRight,
+                      end: Alignment.centerLeft,
+                      colors: [
+                        Colors.black.withValues(alpha: underShadowAlpha),
+                        Colors.black.withValues(alpha: underShadowAlpha * 0.30),
+                        Colors.transparent,
+                      ],
+                      stops: const [0.0, 0.32, 0.75],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // 3D turning leaf pivoting smoothly along the right spine edge
+          IgnorePointer(
+            child: Opacity(
+              opacity: leafFade.clamp(0.0, 1.0),
+              child: Transform(
+                alignment: Alignment.centerRight,
+                transform: Matrix4.identity()
+                  ..setEntry(3, 2, 0.00065)
+                  ..rotateY(turnAngle),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    widget.pageBuilder(context, currentPageNum),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.centerLeft,
+                          end: Alignment.centerRight,
+                          colors: [
+                            Colors.black.withValues(alpha: leafShadeAlpha),
+                            Colors.transparent,
+                            Colors.white.withValues(
+                              alpha: leafShadeAlpha * 0.25,
+                            ),
+                          ],
+                          stops: const [0.0, 0.55, 1.0],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Authentic two-page open-book RTL pager for landscape tablets, Android Fold,
+/// and iPhone Duo. Displays odd pages on the right and even pages on the left
+/// separated by a hinge-aware central book spine gutter, with a realistic
+/// 3D center-spine book page-turning animation as the user swipes.
+class _SpreadMushafPager extends StatefulWidget {
+  final MushafController controller;
+  final MushafViewportLayout layout;
+  final bool locked;
+  final Widget Function(
+    BuildContext context,
+    int pageNumber,
+    MushafSpreadSide side,
+  )
+  pageBuilder;
+
+  const _SpreadMushafPager({
+    required this.controller,
+    required this.layout,
+    required this.locked,
+    required this.pageBuilder,
+  });
+
+  @override
+  State<_SpreadMushafPager> createState() => _SpreadMushafPagerState();
+}
+
+class _SpreadMushafPagerState extends State<_SpreadMushafPager> {
+  late final PageController _spreadController;
+  double _spreadOffset = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    final initialSpread = ((widget.controller.currentPage - 1) ~/ 2).clamp(
+      0,
+      301,
+    );
+    _spreadOffset = initialSpread.toDouble();
+    _spreadController = PageController(initialPage: initialSpread)
+      ..addListener(_onScrollTick);
+    widget.controller.spreadJumpHandler = _jumpToPage;
+  }
+
+  @override
+  void dispose() {
+    if (widget.controller.spreadJumpHandler == _jumpToPage) {
+      widget.controller.spreadJumpHandler = null;
+    }
+    _spreadController.removeListener(_onScrollTick);
+    _spreadController.dispose();
+    super.dispose();
+  }
+
+  void _onScrollTick() {
+    if (!_spreadController.hasClients) return;
+    final p = _spreadController.page;
+    if (p != null && (p - _spreadOffset).abs() > 0.0005) {
+      setState(() => _spreadOffset = p);
+    }
+  }
+
+  void _jumpToPage(int page) {
+    if (!_spreadController.hasClients) return;
+    final targetSpread = ((page - 1) ~/ 2).clamp(0, 301);
+    _spreadController.jumpToPage(targetSpread);
+    setState(() => _spreadOffset = targetSpread.toDouble());
+  }
+
+  Widget _buildSpreadRow(int spreadIdx, MushafThemeData theme) {
+    final layout = widget.layout;
+    final int rightPage = spreadIdx * 2 + 1; // Odd page (right in RTL)
+    final int leftPage = spreadIdx * 2 + 2; // Even page (left in RTL)
+    return Row(
+      textDirection: TextDirection.rtl,
+      children: [
+        SizedBox(
+          width: layout.rightPaneWidth,
+          height: layout.height,
+          child: widget.pageBuilder(context, rightPage, MushafSpreadSide.right),
+        ),
+        MushafBookSpineGutter(width: layout.spineWidth, theme: theme),
+        SizedBox(
+          width: layout.leftPaneWidth,
+          height: layout.height,
+          child: widget.pageBuilder(context, leftPage, MushafSpreadSide.left),
+        ),
+      ],
+    );
+  }
+
+  Widget _build3DBookTurnOverlay(
+    MushafThemeData theme,
+    int floorIdx,
+    double t,
+  ) {
+    final layout = widget.layout;
+    final int rightA = floorIdx * 2 + 1;
+    final int leftA = floorIdx * 2 + 2;
+    final int rightB = (floorIdx + 1) * 2 + 1;
+    final int leftB = (floorIdx + 1) * 2 + 2;
+
+    final bool firstHalf = t < 0.5;
+    final double leafAngle = firstHalf
+        ? (-t * math.pi)
+        : ((1.0 - t) * math.pi);
+    final double curlShade = (0.20 * math.sin(t * math.pi)).clamp(0.0, 0.20);
+
+    // Soft receding shadow cast on the revealed page underneath the turning leaf
+    final double leftUnderShadow = firstHalf
+        ? (0.34 * (1.0 - t * 2.0)).clamp(0.0, 0.34)
+        : 0.0;
+    final double rightUnderShadow = firstHalf
+        ? 0.0
+        : (0.34 * ((t - 0.5) * 2.0)).clamp(0.0, 0.34);
+
+    return IgnorePointer(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 1. Static underlying open-book spread:
+          //    Right side = rightA (covered in 2nd half), Left side = leftB (revealed in 1st half)
+          Positioned(
+            left: layout.leftPaneWidth + layout.spineWidth,
+            top: 0,
+            width: layout.rightPaneWidth,
+            height: layout.height,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                widget.pageBuilder(context, rightA, MushafSpreadSide.right),
+                if (rightUnderShadow > 0.005)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          Colors.black.withValues(alpha: rightUnderShadow),
+                          Colors.black.withValues(
+                            alpha: rightUnderShadow * 0.28,
+                          ),
+                          Colors.transparent,
+                        ],
+                        stops: const [0.0, 0.38, 0.82],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Positioned(
+            left: 0,
+            top: 0,
+            width: layout.leftPaneWidth,
+            height: layout.height,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                widget.pageBuilder(context, leftB, MushafSpreadSide.left),
+                if (leftUnderShadow > 0.005)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerRight,
+                        end: Alignment.centerLeft,
+                        colors: [
+                          Colors.black.withValues(alpha: leftUnderShadow),
+                          Colors.black.withValues(
+                            alpha: leftUnderShadow * 0.28,
+                          ),
+                          Colors.transparent,
+                        ],
+                        stops: const [0.0, 0.38, 0.82],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          // 2. Central book spine gutter
+          Positioned(
+            left: layout.leftPaneWidth,
+            top: 0,
+            width: layout.spineWidth,
+            height: layout.height,
+            child: MushafBookSpineGutter(
+              width: layout.spineWidth,
+              theme: theme,
+            ),
+          ),
+          // 3. 3D rotating physical paper leaf pivoting around the central spine
+          if (firstHalf)
+            Positioned(
+              left: 0,
+              top: 0,
+              width: layout.leftPaneWidth,
+              height: layout.height,
+              child: Transform(
+                alignment: Alignment.centerRight,
+                transform: Matrix4.identity()
+                  ..setEntry(3, 2, 0.00085)
+                  ..rotateY(leafAngle),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    widget.pageBuilder(context, leftA, MushafSpreadSide.left),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.centerLeft,
+                          end: Alignment.centerRight,
+                          colors: [
+                            Colors.black.withValues(alpha: curlShade * 0.55),
+                            Colors.transparent,
+                            Colors.black.withValues(alpha: curlShade),
+                          ],
+                          stops: const [0.0, 0.65, 1.0],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            Positioned(
+              left: layout.leftPaneWidth + layout.spineWidth,
+              top: 0,
+              width: layout.rightPaneWidth,
+              height: layout.height,
+              child: Transform(
+                alignment: Alignment.centerLeft,
+                transform: Matrix4.identity()
+                  ..setEntry(3, 2, 0.00085)
+                  ..rotateY(leafAngle),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    widget.pageBuilder(context, rightB, MushafSpreadSide.right),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.centerLeft,
+                          end: Alignment.centerRight,
+                          colors: [
+                            Colors.black.withValues(alpha: curlShade),
+                            Colors.transparent,
+                            Colors.black.withValues(alpha: curlShade * 0.55),
+                          ],
+                          stops: const [0.0, 0.35, 1.0],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = widget.controller.theme;
+    final floorIdx = _spreadOffset.floor().clamp(0, 301);
+    final t = (_spreadOffset - floorIdx).clamp(0.0, 1.0);
+    final bool isTurning = floorIdx < 301 && t > 0.002 && t < 0.998;
+
+    final pageView = Directionality(
+      textDirection: TextDirection.rtl,
+      child: PageView.builder(
+        controller: _spreadController,
+        physics: widget.locked
+            ? const NeverScrollableScrollPhysics()
+            : const PageScrollPhysics(),
+        itemCount: 302,
+        onPageChanged: (spreadIdx) {
+          final rightPageIdx = (spreadIdx * 2).clamp(0, 603);
+          widget.controller.onPageChanged(rightPageIdx);
+        },
+        itemBuilder: (context, spreadIdx) => _buildSpreadRow(spreadIdx, theme),
+      ),
+    );
+
+    // Always keep the PageView at index 0 of a constant Stack structure so
+    // Flutter preserves the active swipe gesture seamlessly across the 3D turn.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Opacity(opacity: isTurning ? 0.0 : 1.0, child: pageView),
+        if (isTurning) _build3DBookTurnOverlay(theme, floorIdx, t),
+      ],
+    );
   }
 }
 

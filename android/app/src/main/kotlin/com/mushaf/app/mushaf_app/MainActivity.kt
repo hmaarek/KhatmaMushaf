@@ -13,12 +13,14 @@ import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.FileProvider
+import com.google.android.play.core.review.ReviewManagerFactory
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -40,6 +42,35 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     private val videoCancelled = AtomicBoolean(false)
     private var pendingImagePickerResult: MethodChannel.Result? = null
     private val requestCodePickImage = 4102
+    private var pendingNotificationTarget: Map<String, Int>? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        captureNotificationIntent(intent, notifyFlutterImmediately = false)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureNotificationIntent(intent, notifyFlutterImmediately = true)
+    }
+
+    private fun captureNotificationIntent(intent: Intent?, notifyFlutterImmediately: Boolean) {
+        if (intent == null) return
+        val page = intent.getIntExtra(KhatmaReminderReceiver.EXTRA_TARGET_PAGE, -1)
+        if (page in 1..604) {
+            val surahId = intent.getIntExtra(KhatmaReminderReceiver.EXTRA_SURAH_ID, 0)
+            val payload = mapOf("page" to page, "surahId" to surahId)
+            pendingNotificationTarget = payload
+            intent.removeExtra(KhatmaReminderReceiver.EXTRA_TARGET_PAGE)
+            intent.removeExtra(KhatmaReminderReceiver.EXTRA_SURAH_ID)
+            if (notifyFlutterImmediately) {
+                mainHandler.post {
+                    systemChannel?.invokeMethod("onNotificationPageTap", payload)
+                }
+            }
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -146,6 +177,84 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     cancelAndroidKhatmaReminder()
                     result.success(true)
                 }
+                "scheduleSurahReminder" -> {
+                    val reminderId = call.argument<String>("id")
+                    val title = call.argument<String>("title") ?: "مصحف الختمة"
+                    val body = call.argument<String>("body") ?: ""
+                    val hour = call.argument<Int>("hour") ?: 22
+                    val minute = call.argument<Int>("minute") ?: 0
+                    val weekday = call.argument<Int>("weekday") ?: -1
+                    val targetPage = call.argument<Int>("targetPage") ?: 1
+                    val surahId = call.argument<Int>("surahId") ?: 0
+                    val snooze30Label = call.argument<String>("snooze30Label") ?: "Snooze 30m"
+                    val snooze60Label = call.argument<String>("snooze60Label") ?: "Snooze 1h"
+                    if (reminderId.isNullOrBlank()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2402)
+                        }
+                    }
+                    KhatmaReminderReceiver.scheduleSurahAlarm(
+                        context = this,
+                        reminderId = reminderId,
+                        title = title,
+                        body = body,
+                        hour = hour,
+                        minute = minute,
+                        weekday = weekday,
+                        targetPage = targetPage,
+                        surahId = surahId,
+                        snooze30Label = snooze30Label,
+                        snooze60Label = snooze60Label
+                    )
+                    result.success(true)
+                }
+                "cancelSurahReminder" -> {
+                    val reminderId = call.argument<String>("id")
+                    if (!reminderId.isNullOrBlank()) {
+                        KhatmaReminderReceiver.cancelSurahAlarm(this, reminderId)
+                    }
+                    result.success(true)
+                }
+                "snoozeSurahReminder" -> {
+                    val reminderId = call.argument<String>("id")
+                    val title = call.argument<String>("title") ?: "مصحف الختمة"
+                    val body = call.argument<String>("body") ?: ""
+                    val delayMinutes = call.argument<Int>("delayMinutes") ?: 30
+                    val targetPage = call.argument<Int>("targetPage") ?: 1
+                    val surahId = call.argument<Int>("surahId") ?: 0
+                    val snooze30Label = call.argument<String>("snooze30Label") ?: "Snooze 30m"
+                    val snooze60Label = call.argument<String>("snooze60Label") ?: "Snooze 1h"
+                    if (reminderId.isNullOrBlank()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2403)
+                        }
+                    }
+                    KhatmaReminderReceiver.scheduleSurahSnooze(
+                        context = this,
+                        reminderId = reminderId,
+                        title = title,
+                        body = body,
+                        delayMinutes = delayMinutes,
+                        targetPage = targetPage,
+                        surahId = surahId,
+                        snooze30Label = snooze30Label,
+                        snooze60Label = snooze60Label
+                    )
+                    result.success(true)
+                }
+                "consumePendingNotificationPage" -> {
+                    val target = pendingNotificationTarget
+                    pendingNotificationTarget = null
+                    result.success(target)
+                }
                 "shareText" -> {
                     val text = call.argument<String>("text")
                     if (text.isNullOrBlank()) {
@@ -227,8 +336,31 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                 "pickBackgroundImage" -> {
                     launchBackgroundImagePicker(result)
                 }
+                "requestInAppReview" -> {
+                    requestPlayInAppReview(result)
+                }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    private fun requestPlayInAppReview(result: MethodChannel.Result) {
+        try {
+            val manager = ReviewManagerFactory.create(this)
+            val request = manager.requestReviewFlow()
+            request.addOnCompleteListener { task ->
+                if (task.isSuccessful) {
+                    val reviewInfo = task.result
+                    val flow = manager.launchReviewFlow(this, reviewInfo)
+                    flow.addOnCompleteListener {
+                        result.success(true)
+                    }
+                } else {
+                    result.success(false)
+                }
+            }
+        } catch (_: Exception) {
+            result.success(false)
         }
     }
 

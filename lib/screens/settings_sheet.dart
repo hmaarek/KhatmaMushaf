@@ -4,6 +4,8 @@ import '../l10n/l10n.dart';
 import '../services/quran_audio_service.dart';
 import '../state/mushaf_controller.dart';
 import '../theme/mushaf_theme.dart';
+import '../utils/arabic_utils.dart';
+import '../utils/mushaf_layout_utils.dart';
 import '../widgets/tajweed_legend_sheet.dart';
 import 'khatma_share_cards.dart';
 import 'onboarding_screen.dart';
@@ -159,7 +161,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                           _SettingsSubPage.audioAndRecitation =>
                             _buildAudioAndRecitationPage(theme),
                           _SettingsSubPage.readingAndHighlights =>
-                            _buildReadingAndHighlightsPage(theme),
+                            _buildReadingAndHighlightsPage(context, theme),
                           _SettingsSubPage.aboutAndShare =>
                             _buildAboutAndSharePage(context, theme),
                         },
@@ -316,7 +318,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
           icon: Icons.record_voice_over_rounded,
           title: tr('الصوت والتلاوة', 'Audio & Recitation', 'آواز اور تلاوت'),
           subtitle:
-              '${controller.selectedReciter.shortDisplayName} • ${controller.enableSingleTapWordPronunciation ? tr('نطق الكلمات مفعّل', 'Word audio on', 'لفظ کا تلفظ آن') : tr('نطق الكلمات متوقف', 'Word audio off', 'لفظ کا تلفظ آف')}',
+              '${controller.selectedReciter.shortDisplayName} (${tr('${L10n.n(QuranReciter.values.length)} قرّاء', '${QuranReciter.values.length} reciters', '${L10n.n(QuranReciter.values.length)} قراء')}) • ${controller.enableSingleTapWordPronunciation ? tr('نطق الكلمات مفعّل', 'Word audio on', 'لفظ کا تلفظ آن') : tr('نطق الكلمات متوقف', 'Word audio off', 'لفظ کا تلفظ آف')}',
           theme: theme,
           onTap: () =>
               setState(() => _page = _SettingsSubPage.audioAndRecitation),
@@ -325,12 +327,12 @@ class _SettingsSheetState extends State<SettingsSheet> {
         _SettingsHubTile(
           icon: Icons.chrome_reader_mode_rounded,
           title: tr(
-            'التصفح وتمييز الآيات',
-            'Reading & Highlights',
-            'مطالعہ اور رنگ',
+            'التصفح والتذكيرات والتمييز',
+            'Reading, Reminders & Highlights',
+            'مطالعہ، یاد دہانیاں اور رنگ',
           ),
           subtitle:
-              '$scrollLabel • ${tr('لون الحفظ الجديد: ${colorItem.ar}', 'New bookmark color: ${colorItem.en}', 'نئے نشان کا رنگ: ${colorItem.ar}')}',
+              '$scrollLabel • ${tr('تذكير الملك والكهف', 'Al-Mulk & Al-Kahf reminders', 'الملک اور الکہف کی یاد دہانی')}',
           trailingDotColor: colorItem.color,
           theme: theme,
           onTap: () =>
@@ -789,6 +791,223 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   ),
                 ),
               ),
+              if (MushafViewportLayout.supportsBigScreenFeatures(context)) ...[
+                Divider(height: 1, color: theme.pageInnerBorder),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.auto_stories_rounded,
+                            color: theme.ornamentPrimary,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  tr(
+                                    'عرض الوضع الأفقي (الأجهزة اللوحية والقابلة للطي)',
+                                    'Landscape Layout (Tablets & Foldables)',
+                                    'افقی منظر (ٹیبلٹ اور فولڈ ایبل)',
+                                  ),
+                                  style: TextStyle(
+                                    color: theme.glyphColor,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  tr(
+                                    'اختر بين صفحتين متقابلتين كالمصحف المفتوح أو صفحة واحدة كبيرة',
+                                    'Choose between two facing book pages or one big full-width page',
+                                    'آمنے سامنے دو صفحات یا ایک بڑا صفحہ منتخب کریں',
+                                  ),
+                                  style: TextStyle(
+                                    color: theme.secondaryTextColor,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () =>
+                                  controller.setTwoPageSpreadOnLargeScreens(
+                                    true,
+                                  ),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: controller.twoPageSpreadOnLargeScreens
+                                      ? theme.ornamentPrimary
+                                      : theme.pageBackground,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color:
+                                        controller.twoPageSpreadOnLargeScreens
+                                        ? theme.ornamentPrimary
+                                        : theme.pageInnerBorder,
+                                    width:
+                                        controller.twoPageSpreadOnLargeScreens
+                                        ? 1.8
+                                        : 1.0,
+                                  ),
+                                ),
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      Icons.menu_book_rounded,
+                                      size: 20,
+                                      color:
+                                          controller.twoPageSpreadOnLargeScreens
+                                          ? Colors.white
+                                          : theme.ornamentPrimary,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      tr(
+                                        'صفحتان متقابلتان',
+                                        'Two Pages',
+                                        'دو صفحات',
+                                      ),
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color:
+                                            controller
+                                                .twoPageSpreadOnLargeScreens
+                                            ? Colors.white
+                                            : theme.glyphColor,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () =>
+                                  controller.setTwoPageSpreadOnLargeScreens(
+                                    false,
+                                  ),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: !controller.twoPageSpreadOnLargeScreens
+                                      ? theme.ornamentPrimary
+                                      : theme.pageBackground,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color:
+                                        !controller.twoPageSpreadOnLargeScreens
+                                        ? theme.ornamentPrimary
+                                        : theme.pageInnerBorder,
+                                    width:
+                                        !controller.twoPageSpreadOnLargeScreens
+                                        ? 1.8
+                                        : 1.0,
+                                  ),
+                                ),
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      Icons.article_rounded,
+                                      size: 20,
+                                      color:
+                                          !controller
+                                              .twoPageSpreadOnLargeScreens
+                                          ? Colors.white
+                                          : theme.ornamentPrimary,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      tr(
+                                        'صفحة واحدة كبيرة',
+                                        'One Big Page',
+                                        'ایک بڑا صفحہ',
+                                      ),
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color:
+                                            !controller
+                                                .twoPageSpreadOnLargeScreens
+                                            ? Colors.white
+                                            : theme.glyphColor,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: theme.pageInnerBorder),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: theme.ornamentPrimary,
+                  secondary: Icon(
+                    Icons.filter_vintage_rounded,
+                    color: theme.ornamentPrimary,
+                  ),
+                  value: controller.ornateTabletBorderEnabled,
+                  onChanged: controller.setOrnateTabletBorderEnabled,
+                  title: Text(
+                    tr(
+                      'إطار المصحف المزخرف وشمسة الجزء (للشاشات الكبيرة)',
+                      'Illuminated Mushaf Border & Juz Marker (Large Screens)',
+                      'بڑی اسکرینوں کے لیے مزین حاشیہ اور پارہ نشان',
+                    ),
+                    style: TextStyle(
+                      color: theme.glyphColor,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: Text(
+                    tr(
+                      'إظهار الزخرفة النباتية وشمسة بداية الجزء في الهامش الخارجي',
+                      'Display traditional floral arabesque edges and outer-margin Juz Shamsah',
+                      'روایتی پھولدار حاشیہ اور بیرونی کنارے پر پارے کا مزین نشان دکھائیں',
+                    ),
+                    style: TextStyle(
+                      color: theme.secondaryTextColor,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -897,9 +1116,9 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   const SizedBox(width: 6),
                   Text(
                     tr(
-                      'قارئ تلاوة الآية الكاملة:',
-                      'Full Ayah Reciter:',
-                      'قاری کا انتخاب:',
+                      'اختر قارئ تلاوة الآية الكاملة (${L10n.n(QuranReciter.values.length)} قرّاء):',
+                      'Choose Full Ayah Reciter (${QuranReciter.values.length} reciters):',
+                      'قاری کا انتخاب (${L10n.n(QuranReciter.values.length)} قراء):',
                     ),
                     style: TextStyle(
                       color: theme.glyphColor,
@@ -949,12 +1168,359 @@ class _SettingsSheetState extends State<SettingsSheet> {
     );
   }
 
-  // -------------------- SUB-PAGE 3: READING & HIGHLIGHTS --------------------
+  // -------------------- SUB-PAGE 3: READING, REMINDERS & HIGHLIGHTS --------------------
 
-  Widget _buildReadingAndHighlightsPage(MushafThemeData theme) {
+  String _formatReminderTime(int hour, int minute) {
+    final isPm = hour >= 12;
+    final h12 = hour % 12 == 0 ? 12 : hour % 12;
+    final mStr = minute.toString().padLeft(2, '0');
+    final period = isPm
+        ? tr('م', 'PM', 'شام')
+        : tr('ص', 'AM', 'صبح');
+    final raw = '$h12:$mStr';
+    return '${L10n.isEn ? raw : ArabicUtils.toArabicDigits(raw)} $period';
+  }
+
+  Future<void> _pickReminderTime(
+    BuildContext context, {
+    required int initialHour,
+    required int initialMinute,
+    required Future<bool> Function(int hour, int minute) onPicked,
+  }) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: initialHour, minute: initialMinute),
+    );
+    if (picked == null) return;
+    await onPicked(picked.hour, picked.minute);
+  }
+
+  Widget _buildSurahReminderRow(
+    BuildContext context,
+    MushafThemeData theme, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool enabled,
+    required int hour,
+    required int minute,
+    required int surahId,
+    required int targetPage,
+    required int defaultSnoozeMinutes,
+    required Future<bool> Function(bool value) onToggle,
+    required Future<bool> Function(int hour, int minute) onTimeChanged,
+  }) {
+    final timeText = _formatReminderTime(hour, minute);
+    final snoozeLabel = defaultSnoozeMinutes >= 60
+        ? tr('غفوة ساعة', 'Snooze 1h', '١ گھنٹہ مؤخر')
+        : tr('غفوة ٣٠ د', 'Snooze 30m', '٣٠ منٹ مؤخر');
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            activeThumbColor: theme.ornamentPrimary,
+            secondary: Icon(icon, color: theme.ornamentPrimary),
+            value: enabled,
+            onChanged: (val) async {
+              await onToggle(val);
+            },
+            title: Text(
+              title,
+              style: TextStyle(
+                color: theme.glyphColor,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            subtitle: Text(
+              subtitle,
+              style: TextStyle(
+                color: theme.secondaryTextColor,
+                fontSize: 12,
+                height: 1.35,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 40, top: 2),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => _pickReminderTime(
+                    context,
+                    initialHour: hour,
+                    initialMinute: minute,
+                    onPicked: onTimeChanged,
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.pageBackground,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: enabled
+                            ? theme.ornamentPrimary
+                            : theme.pageInnerBorder,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.schedule_rounded,
+                          size: 15,
+                          color: theme.ornamentPrimary,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          timeText,
+                          style: TextStyle(
+                            color: theme.glyphColor,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(width: 3),
+                        Icon(
+                          Icons.edit_rounded,
+                          size: 13,
+                          color: theme.secondaryTextColor,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (enabled)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () async {
+                      await controller.snoozeSurahReminder(
+                        surahId,
+                        delayMinutes: defaultSnoozeMinutes,
+                      );
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          SnackBar(
+                            duration: const Duration(seconds: 2),
+                            behavior: SnackBarBehavior.floating,
+                            backgroundColor: theme.hudSurface,
+                            content: Directionality(
+                              textDirection: L10n.dir,
+                              child: Text(
+                                defaultSnoozeMinutes >= 60
+                                    ? tr(
+                                        'تمت جدولة الغفوة بعد ساعة واحدة',
+                                        'Reminder snoozed for 1 hour',
+                                        'یاد دہانی ١ گھنٹے کے لیے مؤخر کر دی گئی',
+                                      )
+                                    : tr(
+                                        'تمت جدولة الغفوة بعد ٣٠ دقيقة',
+                                        'Reminder snoozed for 30 minutes',
+                                        'یاد دہانی ٣٠ منٹ کے لیے مؤخر کر دی گئی',
+                                      ),
+                                style: TextStyle(color: theme.hudText),
+                              ),
+                            ),
+                          ),
+                        );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.ornamentPrimary.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: theme.ornamentPrimary.withValues(alpha: 0.55),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.snooze_rounded,
+                            size: 15,
+                            color: theme.ornamentPrimary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            snoozeLabel,
+                            style: TextStyle(
+                              color: theme.ornamentPrimary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    controller.goToPage(targetPage);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.pageBackground,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: theme.pageInnerBorder),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.menu_book_rounded,
+                          size: 14,
+                          color: theme.secondaryTextColor,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          tr('فتح السورة', 'Open', 'کھولیں'),
+                          style: TextStyle(
+                            color: theme.glyphColor,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReadingAndHighlightsPage(
+    BuildContext context,
+    MushafThemeData theme,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _sectionHeader(
+          icon: Icons.notifications_active_outlined,
+          title: tr(
+            'تذكيرات السور المأثورة',
+            'Specific Surah Reminders',
+            'مخصوص سورتوں کی یاد دہانیاں',
+          ),
+          theme: theme,
+        ),
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(
+            color: theme.ornamentFill,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: theme.pageInnerBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildSurahReminderRow(
+                context,
+                theme,
+                icon: Icons.bedtime_outlined,
+                title: tr(
+                  'تذكير سورة الملك كل ليلة',
+                  'Nightly Surah Al-Mulk',
+                  'روزانہ رات سورۃ الملک',
+                ),
+                subtitle: tr(
+                  'تذكير يومي ليلي بوقت اختياري — الضغط يفتح سورة الملك مباشرة',
+                  'Every night at your chosen time — tapping opens Surah Al-Mulk directly',
+                  'ہر رات منتخب وقت پر — ٹیپ کرنے سے سورۃ الملک کھلتی ہے',
+                ),
+                enabled: controller.alMulkReminderEnabled,
+                hour: controller.alMulkReminderHour,
+                minute: controller.alMulkReminderMinute,
+                surahId: 67,
+                targetPage: 562,
+                defaultSnoozeMinutes: 30,
+                onToggle: (val) => controller.setAlMulkReminder(enabled: val),
+                onTimeChanged: (h, m) => controller.setAlMulkReminder(
+                  enabled: true,
+                  hour: h,
+                  minute: m,
+                ),
+              ),
+              Divider(height: 1, color: theme.pageInnerBorder),
+              _buildSurahReminderRow(
+                context,
+                theme,
+                icon: Icons.wb_twilight_rounded,
+                title: tr(
+                  'تذكير سورة الكهف يوم الجمعة',
+                  'Friday Surah Al-Kahf',
+                  'جمعہ کو سورۃ الکہف',
+                ),
+                subtitle: tr(
+                  'كل جمعة بعد وقت الشروق (قابل للتعديل) — الضغط يفتح سورة الكهف مباشرة',
+                  'Every Friday after Shurooq (customizable) — tapping opens Surah Al-Kahf directly',
+                  'ہر جمعہ طلوعِ آفتاب کے بعد — ٹیپ کرنے سے سورۃ الکہف کھلتی ہے',
+                ),
+                enabled: controller.alKahfReminderEnabled,
+                hour: controller.alKahfReminderHour,
+                minute: controller.alKahfReminderMinute,
+                surahId: 18,
+                targetPage: 293,
+                defaultSnoozeMinutes: 60,
+                onToggle: (val) => controller.setAlKahfReminder(enabled: val),
+                onTimeChanged: (h, m) => controller.setAlKahfReminder(
+                  enabled: true,
+                  hour: h,
+                  minute: m,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 2, bottom: 8),
+                child: Text(
+                  tr(
+                    'يمكنك أيضاً اختيار الغفوة (٣٠ دقيقة أو ساعة) مباشرة من الإشعار نفسه.',
+                    'You can also snooze (30 min or 1 hr) directly from the notification banner.',
+                    'آپ نوٹیفکیشن سے بھی براہِ راست ٣٠ منٹ یا ١ گھنٹے کی غفوت منتخب کر سکتے ہیں۔',
+                  ),
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        _sectionHeader(
+          icon: Icons.chrome_reader_mode_outlined,
+          title: tr('خيارات التصفح والقراءة', 'Reading Preferences', 'مطالعہ کی ترتیبات'),
+          theme: theme,
+        ),
+        const SizedBox(height: 8),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
           decoration: BoxDecoration(

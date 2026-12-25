@@ -244,6 +244,37 @@ class KhatmaService {
     await db.delete('khatmas', where: 'id = ?', whereArgs: [khatmaId]);
   }
 
+  /// Renames an existing Khatma (active or completed). If [newTitle] is blank,
+  /// restores the default sequential label ("الختمة رقم N").
+  Future<KhatmaRecord?> renameKhatma(int khatmaId, String newTitle) async {
+    final db = await _getDb();
+    final rows = await db.query(
+      'khatmas',
+      where: 'id = ?',
+      whereArgs: [khatmaId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final serial = rows.first['serial_number'] as int;
+    final trimmed = newTitle.trim();
+    final effectiveTitle = trimmed.isNotEmpty
+        ? trimmed
+        : 'الختمة رقم ${ArabicUtils.toArabicDigits(serial)}';
+
+    await db.update(
+      'khatmas',
+      {'title': effectiveTitle},
+      where: 'id = ?',
+      whereArgs: [khatmaId],
+    );
+
+    final all = await getAllKhatmas();
+    for (final k in all) {
+      if (k.id == khatmaId) return k;
+    }
+    return null;
+  }
+
   /// Generates a full statistical [KhatmaReport] for [khatma].
   KhatmaReport generateReport(KhatmaRecord khatma) {
     final start = khatma.startedAt;

@@ -187,6 +187,20 @@ class MushafController extends ChangeNotifier {
       'mushaf_rate_prompt_target_count';
   static const String _prefCertificateUserName = 'mushaf_certificate_user_name';
   static const String _prefLastSearchQuery = 'mushaf_last_search_query';
+  static const String _prefAlMulkReminderEnabled =
+      'mushaf_almulk_reminder_enabled';
+  static const String _prefAlMulkReminderHour = 'mushaf_almulk_reminder_hour';
+  static const String _prefAlMulkReminderMinute =
+      'mushaf_almulk_reminder_minute';
+  static const String _prefAlKahfReminderEnabled =
+      'mushaf_alkahf_reminder_enabled';
+  static const String _prefAlKahfReminderHour = 'mushaf_alkahf_reminder_hour';
+  static const String _prefAlKahfReminderMinute =
+      'mushaf_alkahf_reminder_minute';
+  static const String _prefTwoPageSpread = 'mushaf_two_page_spread';
+  static const String _prefOrnateTabletBorder = 'mushaf_ornate_tablet_border';
+  static const String _prefSelectedActiveKhatmaId =
+      'mushaf_selected_active_khatma_id';
 
   /// Selectable highlight colors for saved (bookmarked) ayahs.
   static const List<({Color color, String ar, String en})>
@@ -239,10 +253,29 @@ class MushafController extends ChangeNotifier {
   String _certificateUserName = '';
   String _lastSearchQuery = '';
   DateTime? _lastSnapHapticAt;
+  bool _alMulkReminderEnabled = false;
+  int _alMulkReminderHour = 22;
+  int _alMulkReminderMinute = 0;
+  bool _alKahfReminderEnabled = false;
+  int _alKahfReminderHour = 7;
+  int _alKahfReminderMinute = 30;
+  bool _twoPageSpreadOnLargeScreens = true;
+  bool _ornateTabletBorderEnabled = true;
+  int? _selectedActiveKhatmaId;
+  ({int page, int surahId})? _pendingDeepLinkSurah;
 
   /// Registered by the reader screen while the continuous vertical-scroll
   /// list is active, so [goToPage] can scroll it to a target page.
   void Function(int page)? verticalJumpHandler;
+
+  /// Registered by the reader screen while single-page horizontal flip mode
+  /// is active, so [goToPage] jumps cleanly even across portrait/landscape swaps.
+  void Function(int page)? singlePageJumpHandler;
+
+  /// Registered by the reader screen while two-page open-book spread mode
+  /// is active (tablets, Android Fold, iPhone Duo), so [goToPage] jumps
+  /// straight to the spread containing the target page.
+  void Function(int page)? spreadJumpHandler;
 
   List<SurahInfo> _surahs = const <SurahInfo>[];
   List<JuzInfo> _juzs = const <JuzInfo>[];
@@ -265,6 +298,43 @@ class MushafController extends ChangeNotifier {
   String get certificateUserName => _certificateUserName;
   String get lastSearchQuery => _lastSearchQuery;
 
+  bool get alMulkReminderEnabled => _alMulkReminderEnabled;
+  int get alMulkReminderHour => _alMulkReminderHour;
+  int get alMulkReminderMinute => _alMulkReminderMinute;
+
+  bool get alKahfReminderEnabled => _alKahfReminderEnabled;
+  int get alKahfReminderHour => _alKahfReminderHour;
+  int get alKahfReminderMinute => _alKahfReminderMinute;
+  bool get twoPageSpreadOnLargeScreens => _twoPageSpreadOnLargeScreens;
+  bool get ornateTabletBorderEnabled => _ornateTabletBorderEnabled;
+
+  /// Consumes any cold-launch notification deep-link target (Surah Al-Mulk / Al-Kahf).
+  ({int page, int surahId})? consumePendingDeepLinkSurah() {
+    final target = _pendingDeepLinkSurah;
+    _pendingDeepLinkSurah = null;
+    return target;
+  }
+
+  /// Looks up a [JuzInfo] by its 1..30 ID.
+  JuzInfo? getJuzById(int juzId) {
+    for (final j in _juzs) {
+      if (j.id == juzId) return j;
+    }
+    return null;
+  }
+
+  /// Returns the [JuzInfo] whose first verse begins on [pageNumber] (Juz 2..30),
+  /// or `null` if no new Juz begins on that page.
+  JuzInfo? getJuzStartingOnPage(int pageNumber) {
+    if (pageNumber <= 1) return null;
+    for (final j in _juzs) {
+      if (j.startPage == pageNumber && j.id > 1) {
+        return j;
+      }
+    }
+    return null;
+  }
+
   void setLastSearchQuery(String query) {
     final trimmed = query.trim();
     if (_lastSearchQuery == trimmed) return;
@@ -272,8 +342,9 @@ class MushafController extends ChangeNotifier {
     _prefs?.setString(_prefLastSearchQuery, trimmed);
   }
 
-  /// True when the user has reached the target number of app launches (default 10)
-  /// and hasn't yet rated or permanently dismissed the rating dialog.
+  /// True when the user has reached the target number of reading sessions
+  /// (cold starts + foreground resumes, default every 10 sessions) and hasn't
+  /// yet rated or permanently dismissed the prompt.
   bool get shouldShowRateAppDialog =>
       !_ratePromptCompleted &&
       !_hasCheckedRatePromptThisSession &&
@@ -335,11 +406,55 @@ class MushafController extends ChangeNotifier {
 
   List<KhatmaRecord> get khatmas => _khatmas;
 
+  /// All currently open/active Khatmas ordered ascending by serial number so
+  /// open slot numbers (1, 2, 3...) stay stable when new Khatmas are added.
+  List<KhatmaRecord> get activeKhatmas {
+    final list = _khatmas.where((k) => k.isActive).toList();
+    list.sort((a, b) => a.serialNumber.compareTo(b.serialNumber));
+    return List<KhatmaRecord>.unmodifiable(list);
+  }
+
+  /// True when 2 or more Khatmas are open simultaneously (triggers circled
+  /// slot-number badges on top of each green Khatma highlight).
+  bool get hasMultipleActiveKhatmas => activeKhatmas.length >= 2;
+
+  /// The currently focused active Khatma (persisted across sessions).
+  /// Falls back cleanly to the first open Khatma if none is selected.
   KhatmaRecord? get activeKhatma {
-    for (final k in _khatmas) {
-      if (k.isActive) return k;
+    final open = activeKhatmas;
+    if (open.isEmpty) return null;
+    if (_selectedActiveKhatmaId != null) {
+      for (final k in open) {
+        if (k.id == _selectedActiveKhatmaId) return k;
+      }
+    }
+    return open.first;
+  }
+
+  /// Returns the compact 1-based open-slot number (1, 2, 3...) for an active
+  /// Khatma, or null if it is not currently active.
+  int? openSlotNumberFor(int khatmaId) {
+    final open = activeKhatmas;
+    for (int i = 0; i < open.length; i++) {
+      if (open[i].id == khatmaId) return i + 1;
     }
     return null;
+  }
+
+  /// Returns all open Khatmas whose current mark is [verseKey], paired with
+  /// their compact 1-based open-slot numbers.
+  List<({KhatmaRecord khatma, int slotNumber})> activeKhatmasAtVerse(
+    String verseKey,
+  ) {
+    final open = activeKhatmas;
+    final matches = <({KhatmaRecord khatma, int slotNumber})>[];
+    for (int i = 0; i < open.length; i++) {
+      final k = open[i];
+      if (k.currentMark?.verseKey == verseKey) {
+        matches.add((khatma: k, slotNumber: i + 1));
+      }
+    }
+    return matches;
   }
 
   List<KhatmaRecord> get completedKhatmas =>
@@ -347,8 +462,13 @@ class MushafController extends ChangeNotifier {
 
   KhatmaProgressEntry? get currentKhatmaMark => activeKhatma?.currentMark;
 
-  bool isKhatmaCurrentVerse(String verseKey) =>
-      activeKhatma?.currentMark?.verseKey == verseKey;
+  /// True if [verseKey] is the current mark of ANY open Khatma.
+  bool isKhatmaCurrentVerse(String verseKey) {
+    for (final k in _khatmas) {
+      if (k.isActive && k.currentMark?.verseKey == verseKey) return true;
+    }
+    return false;
+  }
 
   PageController get pageController {
     _pageController ??= PageController(initialPage: _currentPage - 1);
@@ -460,8 +580,37 @@ class MushafController extends ChangeNotifier {
     _ratePromptTargetCount = _prefs?.getInt(_prefRatePromptTargetCount) ?? 10;
     _certificateUserName = _prefs?.getString(_prefCertificateUserName) ?? '';
     _lastSearchQuery = _prefs?.getString(_prefLastSearchQuery) ?? '';
+    _alMulkReminderEnabled =
+        _prefs?.getBool(_prefAlMulkReminderEnabled) ?? false;
+    _alMulkReminderHour = (_prefs?.getInt(_prefAlMulkReminderHour) ?? 22).clamp(
+      0,
+      23,
+    );
+    _alMulkReminderMinute = (_prefs?.getInt(_prefAlMulkReminderMinute) ?? 0)
+        .clamp(0, 59);
+    _alKahfReminderEnabled =
+        _prefs?.getBool(_prefAlKahfReminderEnabled) ?? false;
+    _alKahfReminderHour = (_prefs?.getInt(_prefAlKahfReminderHour) ?? 7).clamp(
+      0,
+      23,
+    );
+    _alKahfReminderMinute = (_prefs?.getInt(_prefAlKahfReminderMinute) ?? 30)
+        .clamp(0, 59);
+    _twoPageSpreadOnLargeScreens =
+        _prefs?.getBool(_prefTwoPageSpread) ?? true;
+    _ornateTabletBorderEnabled =
+        _prefs?.getBool(_prefOrnateTabletBorder) ?? true;
+    _selectedActiveKhatmaId = _prefs?.getInt(_prefSelectedActiveKhatmaId);
     _appLaunchCount = (_prefs?.getInt(_prefAppLaunchCount) ?? 0) + 1;
     unawaited(_prefs?.setInt(_prefAppLaunchCount, _appLaunchCount));
+
+    final pendingNotif = await MushafSystemService.instance
+        .consumePendingNotificationPage();
+    if (pendingNotif != null) {
+      _currentPage = pendingNotif.page.clamp(1, 604);
+      _pendingDeepLinkSurah = pendingNotif;
+    }
+
     _pageController = PageController(initialPage: _currentPage - 1);
 
     unawaited(_applyWakelock(_keepScreenAwake));
@@ -497,6 +646,7 @@ class MushafController extends ChangeNotifier {
     }
 
     unawaited(MushafSystemService.instance.syncKhatmaReminder(activeKhatma));
+    unawaited(syncSurahReminders());
 
     // Preload slightly wider window and smart search index in background
     unawaited(_dbService.preloadPages(_currentPage, radius: 2));
@@ -574,7 +724,26 @@ class MushafController extends ChangeNotifier {
     _hasCheckedRatePromptThisSession = true;
   }
 
-  /// Snoozes the "Rate this app" prompt for another 10 app uses.
+  /// Counts a new foreground reading session when the app surfaces back to the
+  /// top after being backgrounded, and returns true if the native in-app review
+  /// prompt should be requested for this session.
+  bool recordForegroundReadingSession() {
+    _appLaunchCount += 1;
+    unawaited(_prefs?.setInt(_prefAppLaunchCount, _appLaunchCount));
+    _hasCheckedRatePromptThisSession = false;
+    return shouldShowRateAppDialog;
+  }
+
+  /// Triggers the OS-native in-app review popup (StoreKit / Google Play In-App
+  /// Review) and schedules the next check 10 reading sessions later.
+  Future<bool> triggerAutoInAppReview() async {
+    _hasCheckedRatePromptThisSession = true;
+    _ratePromptTargetCount = _appLaunchCount + 10;
+    unawaited(_prefs?.setInt(_prefRatePromptTargetCount, _ratePromptTargetCount));
+    return MushafSystemService.instance.requestInAppReview();
+  }
+
+  /// Snoozes the "Rate this app" prompt for another 10 reading sessions.
   void snoozeRateAppPrompt() {
     _hasCheckedRatePromptThisSession = true;
     _ratePromptTargetCount = _appLaunchCount + 10;
@@ -623,6 +792,20 @@ class MushafController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setTwoPageSpreadOnLargeScreens(bool value) {
+    if (_twoPageSpreadOnLargeScreens == value) return;
+    _twoPageSpreadOnLargeScreens = value;
+    _prefs?.setBool(_prefTwoPageSpread, value);
+    notifyListeners();
+  }
+
+  void setOrnateTabletBorderEnabled(bool value) {
+    if (_ornateTabletBorderEnabled == value) return;
+    _ornateTabletBorderEnabled = value;
+    _prefs?.setBool(_prefOrnateTabletBorder, value);
+    notifyListeners();
+  }
+
   void markOnboardingCompleted() {
     if (_hasCompletedOnboarding) return;
     _hasCompletedOnboarding = true;
@@ -665,6 +848,11 @@ class MushafController extends ChangeNotifier {
     }
   }
 
+  /// Returns cached [MushafPageData] for any recently preloaded [pageNumber]
+  /// so page-turn animations render synchronously without skeleton flicker.
+  MushafPageData? getCachedPageData(int pageNumber) =>
+      _dbService.getCachedPageData(pageNumber);
+
   /// Loads page data and ensures its QPC V1 glyph font is registered in Flutter.
   Future<MushafPageData> loadPageAndFont(int pageNumber) async {
     final results = await Future.wait<Object?>([
@@ -698,11 +886,11 @@ class MushafController extends ChangeNotifier {
 
   Future<void> _preloadAround(int page) async {
     final futures = <Future<Object?>>[
-      _dbService.preloadPages(page, radius: 2),
-      _fontLoader.preloadWindow(page, radius: 2),
+      _dbService.preloadPages(page, radius: 4),
+      _fontLoader.preloadWindow(page, radius: 4),
     ];
     if (tajweedColorsEnabled) {
-      for (int p = (page - 2).clamp(1, 604); p <= (page + 2).clamp(1, 604); p++) {
+      for (int p = (page - 3).clamp(1, 604); p <= (page + 3).clamp(1, 604); p++) {
         futures.add(TajweedService.instance.getTajweedForPage(p));
       }
     }
@@ -729,8 +917,16 @@ class MushafController extends ChangeNotifier {
     }
     _prefs?.setInt(_prefLastReadPage, _currentPage);
 
-    if (verticalScroll) {
+    if (spreadJumpHandler != null) {
+      final companion = clamped.isOdd ? clamped + 1 : clamped - 1;
+      if (companion >= 1 && companion <= 604) {
+        unawaited(loadPageAndFont(companion));
+      }
+      spreadJumpHandler!.call(clamped);
+    } else if (verticalScroll) {
       verticalJumpHandler?.call(clamped);
+    } else if (singlePageJumpHandler != null) {
+      singlePageJumpHandler!.call(clamped);
     } else if (_pageController != null && _pageController!.hasClients) {
       _pageController!.jumpToPage(clamped - 1);
     }
@@ -839,7 +1035,79 @@ class MushafController extends ChangeNotifier {
       _prefs?.setString(_prefMushafScript, 'indopak');
     }
     unawaited(MushafSystemService.instance.syncKhatmaReminder(activeKhatma));
+    unawaited(syncSurahReminders());
     notifyListeners();
+  }
+
+  /// Resyncs scheduled Nightly Surah Al-Mulk and Friday Surah Al-Kahf reminders.
+  Future<void> syncSurahReminders() async {
+    if (_alMulkReminderEnabled) {
+      await MushafSystemService.instance.syncAlMulkReminder(
+        enabled: true,
+        hour: _alMulkReminderHour,
+        minute: _alMulkReminderMinute,
+      );
+    }
+    if (_alKahfReminderEnabled) {
+      await MushafSystemService.instance.syncAlKahfReminder(
+        enabled: true,
+        hour: _alKahfReminderHour,
+        minute: _alKahfReminderMinute,
+      );
+    }
+  }
+
+  Future<bool> setAlMulkReminder({bool? enabled, int? hour, int? minute}) async {
+    if (enabled != null) {
+      _alMulkReminderEnabled = enabled;
+      unawaited(_prefs?.setBool(_prefAlMulkReminderEnabled, enabled));
+    }
+    if (hour != null) {
+      _alMulkReminderHour = hour.clamp(0, 23);
+      unawaited(_prefs?.setInt(_prefAlMulkReminderHour, _alMulkReminderHour));
+    }
+    if (minute != null) {
+      _alMulkReminderMinute = minute.clamp(0, 59);
+      unawaited(
+        _prefs?.setInt(_prefAlMulkReminderMinute, _alMulkReminderMinute),
+      );
+    }
+    notifyListeners();
+    return MushafSystemService.instance.syncAlMulkReminder(
+      enabled: _alMulkReminderEnabled,
+      hour: _alMulkReminderHour,
+      minute: _alMulkReminderMinute,
+    );
+  }
+
+  Future<bool> setAlKahfReminder({bool? enabled, int? hour, int? minute}) async {
+    if (enabled != null) {
+      _alKahfReminderEnabled = enabled;
+      unawaited(_prefs?.setBool(_prefAlKahfReminderEnabled, enabled));
+    }
+    if (hour != null) {
+      _alKahfReminderHour = hour.clamp(0, 23);
+      unawaited(_prefs?.setInt(_prefAlKahfReminderHour, _alKahfReminderHour));
+    }
+    if (minute != null) {
+      _alKahfReminderMinute = minute.clamp(0, 59);
+      unawaited(
+        _prefs?.setInt(_prefAlKahfReminderMinute, _alKahfReminderMinute),
+      );
+    }
+    notifyListeners();
+    return MushafSystemService.instance.syncAlKahfReminder(
+      enabled: _alKahfReminderEnabled,
+      hour: _alKahfReminderHour,
+      minute: _alKahfReminderMinute,
+    );
+  }
+
+  Future<bool> snoozeSurahReminder(int surahId, {int delayMinutes = 30}) {
+    return MushafSystemService.instance.snoozeSurahReminder(
+      surahId: surahId,
+      delayMinutes: delayMinutes,
+    );
   }
 
   void setMushafScript(MushafScript script) {
@@ -1030,8 +1298,63 @@ class MushafController extends ChangeNotifier {
 
   // -------------------- Khatma Operations --------------------
 
-  /// Starts a new Khatma (with sequential serial number, optional past/custom [startedAt],
-  /// and optional [initialAyah] starting verse).
+  void _syncSelectedActiveKhatmaFallback() {
+    final open = activeKhatmas;
+    if (open.isEmpty) {
+      _selectedActiveKhatmaId = null;
+      unawaited(_prefs?.remove(_prefSelectedActiveKhatmaId));
+      return;
+    }
+    final stillValid =
+        _selectedActiveKhatmaId != null &&
+        open.any((k) => k.id == _selectedActiveKhatmaId);
+    if (!stillValid) {
+      _selectedActiveKhatmaId = open.first.id;
+      unawaited(
+        _prefs?.setInt(_prefSelectedActiveKhatmaId, _selectedActiveKhatmaId!),
+      );
+    }
+  }
+
+  /// Switches the currently focused open Khatma, optionally jumping to its
+  /// current marked ayah/page.
+  Future<void> selectActiveKhatma(
+    int khatmaId, {
+    bool jumpToMark = false,
+  }) async {
+    KhatmaRecord? target;
+    for (final k in activeKhatmas) {
+      if (k.id == khatmaId) {
+        target = k;
+        break;
+      }
+    }
+    if (target == null) return;
+    _selectedActiveKhatmaId = target.id;
+    unawaited(_prefs?.setInt(_prefSelectedActiveKhatmaId, target.id));
+    unawaited(MushafSystemService.instance.syncKhatmaReminder(activeKhatma));
+    notifyListeners();
+    if (jumpToMark) {
+      final mark = target.currentMark;
+      await goToPage(
+        mark?.pageNumber ?? 1,
+        highlightVerseKey: mark?.verseKey,
+      );
+    }
+  }
+
+  /// Renames any Khatma (active or completed) and persists the new title.
+  Future<KhatmaRecord?> renameKhatma(int khatmaId, String newTitle) async {
+    final updated = await _khatmaService.renameKhatma(khatmaId, newTitle);
+    _khatmas = await _khatmaService.getAllKhatmas();
+    unawaited(MushafSystemService.instance.syncKhatmaReminder(activeKhatma));
+    notifyListeners();
+    return updated;
+  }
+
+  /// Starts a new Khatma (with sequential serial number, optional custom title,
+  /// optional past/custom [startedAt], and optional [initialAyah] starting verse)
+  /// and makes it the focused open Khatma.
   Future<KhatmaRecord> startNewKhatma({
     String? customTitle,
     AyahRecord? initialAyah,
@@ -1043,27 +1366,45 @@ class MushafController extends ChangeNotifier {
       startedAt: startedAt,
     );
     _khatmas = await _khatmaService.getAllKhatmas();
+    _selectedActiveKhatmaId = created.id;
+    unawaited(_prefs?.setInt(_prefSelectedActiveKhatmaId, created.id));
     unawaited(MushafSystemService.instance.syncKhatmaReminder(activeKhatma));
     notifyListeners();
     return created;
   }
 
-  /// Marks [ayah] as the current location reached in the active Khatma
-  /// (or starts a new Khatma at [ayah] if none is currently active).
+  /// Marks [ayah] as the current location reached in [khatmaId] (or the focused
+  /// active Khatma if omitted, starting a new Khatma if none is active).
   /// Returns `(khatma, justCompleted)`.
   Future<({KhatmaRecord khatma, bool justCompleted})> markKhatmaAyah(
     AyahRecord ayah, {
+    int? khatmaId,
     String? notes,
   }) async {
-    var current = activeKhatma;
-    current ??= await _khatmaService.startNewKhatma();
+    KhatmaRecord? target;
+    if (khatmaId != null) {
+      for (final k in activeKhatmas) {
+        if (k.id == khatmaId) {
+          target = k;
+          break;
+        }
+      }
+    }
+    target ??= activeKhatma;
+    target ??= await _khatmaService.startNewKhatma();
 
     final result = await _khatmaService.markAyahProgress(
-      current.id,
+      target.id,
       ayah,
       notes: notes,
     );
     _khatmas = await _khatmaService.getAllKhatmas();
+    if (result.justCompleted) {
+      _syncSelectedActiveKhatmaFallback();
+    } else {
+      _selectedActiveKhatmaId = target.id;
+      unawaited(_prefs?.setInt(_prefSelectedActiveKhatmaId, target.id));
+    }
     _selectedVerseKey = null;
     unawaited(MushafSystemService.instance.syncKhatmaReminder(activeKhatma));
     notifyListeners();
@@ -1078,6 +1419,7 @@ class MushafController extends ChangeNotifier {
 
     final updated = await _khatmaService.deleteCurrentMark(targetId);
     _khatmas = await _khatmaService.getAllKhatmas();
+    _syncSelectedActiveKhatmaFallback();
     _selectedVerseKey = null;
     unawaited(MushafSystemService.instance.syncKhatmaReminder(activeKhatma));
     notifyListeners();
@@ -1092,19 +1434,30 @@ class MushafController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Completes the active Khatma at the end of the Quran (Surah An-Nas 114:6).
-  /// By default, returns `null` if no Khatma was started unless [createIfNone]
-  /// is explicitly set to `true` (e.g. after user confirmation).
+  /// Completes [khatmaId] (or the focused active Khatma) at the end of the
+  /// Quran (Surah An-Nas 114:6). By default returns `null` if no Khatma is
+  /// active unless [createIfNone] is explicitly true.
   Future<KhatmaRecord?> completeActiveKhatma({
+    int? khatmaId,
     bool createIfNone = false,
   }) async {
-    var current = activeKhatma;
-    if (current == null) {
-      if (!createIfNone) return null;
-      current = await _khatmaService.startNewKhatma();
+    KhatmaRecord? target;
+    if (khatmaId != null) {
+      for (final k in activeKhatmas) {
+        if (k.id == khatmaId) {
+          target = k;
+          break;
+        }
+      }
     }
-    final completed = await _khatmaService.completeKhatmaAtEnd(current.id);
+    target ??= activeKhatma;
+    if (target == null) {
+      if (!createIfNone) return null;
+      target = await _khatmaService.startNewKhatma();
+    }
+    final completed = await _khatmaService.completeKhatmaAtEnd(target.id);
     _khatmas = await _khatmaService.getAllKhatmas();
+    _syncSelectedActiveKhatmaFallback();
     _selectedVerseKey = null;
     unawaited(MushafSystemService.instance.syncKhatmaReminder(activeKhatma));
     notifyListeners();
@@ -1115,6 +1468,7 @@ class MushafController extends ChangeNotifier {
   Future<void> deleteKhatma(int khatmaId) async {
     await _khatmaService.deleteKhatma(khatmaId);
     _khatmas = await _khatmaService.getAllKhatmas();
+    _syncSelectedActiveKhatmaFallback();
     unawaited(MushafSystemService.instance.syncKhatmaReminder(activeKhatma));
     notifyListeners();
   }

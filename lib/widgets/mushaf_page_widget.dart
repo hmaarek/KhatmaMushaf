@@ -3,6 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import '../data/hizb_quarters_data.dart';
+import '../l10n/l10n.dart';
+import '../models/khatma_models.dart';
 import '../models/mushaf_models.dart';
 import '../services/font_loader_service.dart';
 import '../services/qcf4_page_metrics.dart';
@@ -10,7 +13,9 @@ import '../services/tajweed_service.dart';
 import '../state/mushaf_controller.dart';
 import '../theme/mushaf_theme.dart';
 import '../utils/arabic_utils.dart';
+import '../utils/mushaf_layout_utils.dart';
 import 'surah_header_banner.dart';
+import 'tablet_mushaf_frame.dart';
 
 class MushafPageWidget extends StatefulWidget {
   final int pageNumber;
@@ -19,12 +24,23 @@ class MushafPageWidget extends StatefulWidget {
   final void Function(String verseKey, LineWord? tappedWord) onAyahLongPress;
   final ValueChanged<LineWord>? onWordTap;
   final ValueChanged<LineWord>? onVerseMarkerTap;
+  final void Function(
+    List<({KhatmaRecord khatma, int slotNumber})> matches,
+  )?
+  onKhatmaBadgeTap;
   final ValueChanged<bool>? onZoomChanged;
   final VoidCallback? onCompleteKhatmaTap;
 
   /// True when the page lives inside the continuous vertical-scroll list,
   /// which already gives it its full height (so no inner scroll view).
   final bool scrollEmbedded;
+
+  /// True on tablets and unfolded foldables to render the illuminated printed
+  /// Mushaf botanical border and outer-margin Juz/Hizb Shamsah.
+  final bool ornateTabletFrame;
+
+  /// Which side of a two-page open-book spread this page occupies.
+  final MushafSpreadSide spreadSide;
 
   /// Height/width ratio of a Mushaf page, used in landscape layout.
   static const double landscapePageAspect = 1.5;
@@ -41,9 +57,12 @@ class MushafPageWidget extends StatefulWidget {
     required this.onAyahLongPress,
     this.onWordTap,
     this.onVerseMarkerTap,
+    this.onKhatmaBadgeTap,
     this.onZoomChanged,
     this.onCompleteKhatmaTap,
     this.scrollEmbedded = false,
+    this.ornateTabletFrame = false,
+    this.spreadSide = MushafSpreadSide.single,
   });
 
   @override
@@ -168,9 +187,7 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
         _ensureTajweedLoadedIfNeeded();
         final theme = widget.controller.theme;
         final scaleMode = widget.controller.fontScaleMode;
-        final cached = widget.controller.currentPage == widget.pageNumber
-            ? widget.controller.currentPageData
-            : null;
+        final cached = widget.controller.getCachedPageData(widget.pageNumber);
         final fontLoaded = QpcFontLoaderService.instance.isPageFontLoaded(
           widget.pageNumber,
         );
@@ -210,13 +227,17 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
                 }
                 return LayoutBuilder(
                   builder: (context, constraints) {
+                    final inSpread =
+                        widget.spreadSide != MushafSpreadSide.single;
                     final isLandscape =
+                        !inSpread &&
                         constraints.maxWidth > constraints.maxHeight;
                     // In the vertical list the page box is taller than wide
                     // even in landscape, so check the device orientation.
                     final screenLandscape =
+                        !inSpread &&
                         MediaQuery.orientationOf(context) ==
-                        Orientation.landscape;
+                            Orientation.landscape;
                     final boost = (isLandscape || screenLandscape)
                         ? MushafPageWidget.landscapeFontBoost(
                             constraints.maxWidth,
@@ -432,6 +453,19 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
           )
         : _buildStandard15LineBody(pageData, theme, fontScale: userFontScale);
 
+    final bool showOrnateTablet =
+        widget.ornateTabletFrame && !info.isCentered;
+    if (showOrnateTablet) {
+      return _buildOrnateTabletPageFrame(
+        context,
+        pageData,
+        theme,
+        bodyWidget: bodyWidget,
+        isBookmarked: isBookmarked,
+        shrinkWrapHeight: shrinkWrapHeight,
+      );
+    }
+
     final bool showBorder = info.isCentered || widget.controller.showPageBorder;
 
     final Widget pageContent = Padding(
@@ -510,7 +544,217 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
     );
   }
 
+  /// Illuminated printed-Mushaf page layout for tablets, Android Fold, and iPhone Duo:
+  /// - Full Arabic Juz name & Surah title above the ornamental border
+  /// - Scalloped emerald-gold-rose botanical border surrounding the 15-line Quran text
+  /// - Outer-margin pointed-oval Juz & Hizb Shamsah aligned to the exact Juz start line
+  /// - Centered Arabic page number below the ornamental border
+  Widget _buildOrnateTabletPageFrame(
+    BuildContext context,
+    MushafPageData pageData,
+    MushafThemeData theme, {
+    required Widget bodyWidget,
+    required bool isBookmarked,
+    required bool shrinkWrapHeight,
+  }) {
+    final info = pageData.info;
+    final division = mushafDivisionByPage[widget.pageNumber];
+    final divisionLoc = division != null
+        ? _locateVerseInPage(pageData, division.surahId, division.ayahNumber)
+        : null;
+    final juzInfo = widget.controller.getJuzById(info.juzNumber);
+    final juzHeaderTitle =
+        juzInfo?.nameArabic ??
+        'الجزء ${ArabicUtils.toArabicDigits(info.juzNumber)}';
+    final surahHeaderTitle = info.surahNamesArabic.contains('سورة')
+        ? info.surahNamesArabic
+        : 'سورة ${info.surahNamesArabic}';
+
+    // Authentic printed Mushaf outer margin side:
+    // Odd pages (right-hand page of book) -> Shamsah on RIGHT outer margin.
+    // Even pages (left-hand page of book) -> Shamsah on LEFT outer margin.
+    final bool shamsahOnRight = widget.spreadSide == MushafSpreadSide.right
+        ? true
+        : widget.spreadSide == MushafSpreadSide.left
+        ? false
+        : widget.pageNumber.isOdd;
+
+    double shamsahVerticalFraction = 0.08;
+    if (divisionLoc != null && pageData.lines.isNotEmpty) {
+      int totalFlex = 0;
+      int flexBefore = 0;
+      for (int i = 0; i < pageData.lines.length; i++) {
+        final f = pageData.lines[i].isSurahHeader ? 13 : 10;
+        if (i < divisionLoc.lineIndex) flexBefore += f;
+        totalFlex += f;
+      }
+      if (totalFlex > 0) {
+        shamsahVerticalFraction =
+            ((flexBefore + 5.0) / totalFlex).clamp(0.05, 0.88);
+      }
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double w = constraints.maxWidth;
+        final bool inSpread = widget.spreadSide != MushafSpreadSide.single;
+        final double outerMargin = inSpread
+            ? (w * 0.105).clamp(38.0, 56.0)
+            : (w * 0.09).clamp(48.0, 72.0);
+        final double innerSpinePad = inSpread ? 4.0 : outerMargin;
+        final double leftPad = shamsahOnRight ? innerSpinePad : outerMargin;
+        final double rightPad = shamsahOnRight ? outerMargin : innerSpinePad;
+        final double frameW = (w - leftPad - rightPad).clamp(180.0, 1200.0);
+        final double bandThickness = (frameW * 0.040).clamp(15.0, 23.0);
+        final double innerInset = bandThickness + 6.5;
+
+        final Widget ornateBody = CustomPaint(
+          painter: OrnateMushafBorderPainter(
+            theme: theme,
+            bandThickness: bandThickness,
+          ),
+          child: Padding(
+            padding: EdgeInsets.all(innerInset),
+            child: bodyWidget,
+          ),
+        );
+
+        final Widget framedColumn = Padding(
+          padding: EdgeInsets.fromLTRB(leftPad, 6.0, rightPad, 6.0),
+          child: Column(
+            mainAxisSize: shrinkWrapHeight ? MainAxisSize.min : MainAxisSize.max,
+            children: [
+              // Running header OUTSIDE the decorative border (Juz name on right, Surah on left)
+              SizedBox(
+                height: 24.0,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10.0),
+                  child: Directionality(
+                    textDirection: TextDirection.rtl,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          juzHeaderTitle,
+                          style: TextStyle(
+                            color: theme.glyphColor.withValues(alpha: 0.86),
+                            fontSize: inSpread ? 12.0 : 13.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Flexible(
+                          child: Text(
+                            surahHeaderTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: theme.glyphColor.withValues(alpha: 0.86),
+                              fontSize: inSpread ? 12.0 : 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 3.0),
+              if (shrinkWrapHeight)
+                ornateBody
+              else
+                Expanded(child: ornateBody),
+              if (info.pageNumber == 604 &&
+                  widget.controller.activeKhatma != null) ...[
+                const SizedBox(height: 4.0),
+                _buildLastPageKhatmaCompletionButton(theme),
+              ],
+              const SizedBox(height: 3.0),
+              _buildFooterPageNumber(info.pageNumber, theme),
+            ],
+          ),
+        );
+
+        final double shamsahW = (outerMargin * 0.88).clamp(32.0, 52.0);
+        final double shamsahAspect = switch (division?.kind) {
+          MushafDivisionKind.juzStart => 2.45,
+          MushafDivisionKind.halfJuz => 2.18,
+          _ => 1.84,
+        };
+        final double shamsahH = (shamsahW * shamsahAspect).clamp(64.0, 128.0);
+        final double availH = constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : 760.0;
+        final double topHeaderOffset = 36.0 + bandThickness;
+        final double bodyApproxH = (availH - topHeaderOffset - 36.0).clamp(
+          160.0,
+          2000.0,
+        );
+        final double shamsahTop =
+            (topHeaderOffset +
+                    bodyApproxH * shamsahVerticalFraction -
+                    shamsahH * 0.42)
+                .clamp(28.0, math.max(28.0, availH - shamsahH - 18.0));
+
+        return DecoratedBox(
+          decoration: BoxDecoration(color: theme.pageBackground),
+          child: Stack(
+            children: [
+              framedColumn,
+              if (division != null)
+                Positioned(
+                  top: shamsahTop,
+                  left: shamsahOnRight ? null : (outerMargin - shamsahW) / 2.0,
+                  right: shamsahOnRight ? (outerMargin - shamsahW) / 2.0 : null,
+                  child: IgnorePointer(
+                    child: MarginJuzShamsahWidget(
+                      juzNumber: division.juzNumber,
+                      hizbNumber: division.hizbNumber,
+                      kind: division.kind,
+                      theme: theme,
+                      width: shamsahW,
+                      height: shamsahH,
+                    ),
+                  ),
+                ),
+              if (isBookmarked)
+                Positioned(
+                  top: 0,
+                  left: shamsahOnRight ? innerSpinePad + 14.0 : null,
+                  right: shamsahOnRight ? null : innerSpinePad + 14.0,
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      size: const Size(22, 34),
+                      painter: _BookmarkRibbonPainter(
+                        color: theme.bookmarkRibbon,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildRunningHeader(MushafPageInfo info, MushafThemeData theme) {
+    final division = mushafDivisionByPage[info.pageNumber];
+    final String? divisionPillLabel = division == null
+        ? null
+        : switch (division.kind) {
+            MushafDivisionKind.juzStart =>
+              'بداية الجزء ${ArabicUtils.toArabicDigits(division.juzNumber)}',
+            MushafDivisionKind.halfJuz =>
+              'نصف الجزء • الحزب ${ArabicUtils.toArabicDigits(division.hizbNumber)}',
+            MushafDivisionKind.quarterHizb =>
+              'ربع الحزب ${ArabicUtils.toArabicDigits(division.hizbNumber)}',
+            MushafDivisionKind.halfHizb =>
+              'نصف الحزب ${ArabicUtils.toArabicDigits(division.hizbNumber)}',
+            MushafDivisionKind.threeQuartersHizb =>
+              'ثلاثة أرباع الحزب ${ArabicUtils.toArabicDigits(division.hizbNumber)}',
+          };
+
     return SizedBox(
       height: 20,
       child: Padding(
@@ -529,6 +773,32 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
                   color: theme.secondaryTextColor,
                 ),
               ),
+              if (divisionPillLabel != null)
+                Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 6.0),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7.0,
+                    vertical: 1.0,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.ornamentPrimary.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: theme.ornamentPrimary.withValues(alpha: 0.45),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Text(
+                    divisionPillLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.0,
+                      fontWeight: FontWeight.w800,
+                      color: theme.ornamentPrimary,
+                    ),
+                  ),
+                ),
               // Left side in RTL: Surah name(s)
               Flexible(
                 child: Text(
@@ -744,9 +1014,92 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
     final double markerWidth = fontSize * (isThreeDigits ? 1.24 : 1.12);
     final double markerHeight = fontSize * 1.28;
 
+    final khatmaMatches =
+        isKhatmaMark && widget.controller.hasMultipleActiveKhatmas
+        ? widget.controller.activeKhatmasAtVerse(word.verseKey)
+        : const <({KhatmaRecord khatma, int slotNumber})>[];
+
+    final ornamentWidget = _AyahNumberOrnament(
+      digits: ayahDigits,
+      width: markerWidth,
+      height: markerHeight,
+      digitFontSize: fontSize * (isThreeDigits ? 0.37 : 0.44),
+      ornamentColor: ornamentColor,
+      secondaryOrnamentColor: secondaryOrnamentColor,
+      digitColor: digitColor,
+      isSelected: isSelectedAyah,
+      isDark: theme.isDark,
+    );
+
+    final double badgeSize = (fontSize * 0.64).clamp(13.5, 22.0);
+    final Widget markerContent = khatmaMatches.isEmpty
+        ? ornamentWidget
+        : Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              ornamentWidget,
+              Positioned(
+                top: -badgeSize * 0.42,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onKhatmaBadgeTap != null
+                      ? () {
+                          _cancelPendingWordTap();
+                          widget.onKhatmaBadgeTap!(khatmaMatches);
+                        }
+                      : null,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (int i = 0; i < khatmaMatches.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 2.0),
+                        Container(
+                          width: badgeSize,
+                          height: badgeSize,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1F7A53),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: theme.pageBackground,
+                              width: 1.4,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.28),
+                                blurRadius: 2.5,
+                                offset: const Offset(0, 1),
+                              ),
+                            ],
+                          ),
+                          child: Text(
+                            L10n.n(khatmaMatches[i].slotNumber),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: badgeSize * 0.60,
+                              fontWeight: FontWeight.w900,
+                              height: 1.0,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: widget.onVerseMarkerTap != null
+      onTap: khatmaMatches.isNotEmpty && widget.onKhatmaBadgeTap != null
+          ? () {
+              _cancelPendingWordTap();
+              widget.onKhatmaBadgeTap!(khatmaMatches);
+            }
+          : widget.onVerseMarkerTap != null
           ? () {
               _cancelPendingWordTap();
               widget.onVerseMarkerTap!(word);
@@ -760,17 +1113,7 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
       child: Container(
         color: baseBgColor,
         padding: EdgeInsets.symmetric(horizontal: fontSize * 0.035),
-        child: _AyahNumberOrnament(
-          digits: ayahDigits,
-          width: markerWidth,
-          height: markerHeight,
-          digitFontSize: fontSize * (isThreeDigits ? 0.37 : 0.44),
-          ornamentColor: ornamentColor,
-          secondaryOrnamentColor: secondaryOrnamentColor,
-          digitColor: digitColor,
-          isSelected: isSelectedAyah,
-          isDark: theme.isDark,
-        ),
+        child: markerContent,
       ),
     );
   }
@@ -1468,12 +1811,53 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
         }
         flushPendingText();
 
-        final contentColumn = Padding(
+        final juzStart = widget.ornateTabletFrame
+            ? null
+            : widget.controller.getJuzStartingOnPage(widget.pageNumber);
+        final juzLoc = juzStart != null
+            ? _locateJuzStartInPage(pageData, juzStart)
+            : null;
+
+        final Widget contentColumn = Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4.0, vertical: 6.0),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: blocks,
+          child: Stack(
+            children: [
+              if (juzStart != null && juzLoc != null)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ClipRect(
+                      child: CustomPaint(
+                        painter: _JuzStartIlluminatedPainter(
+                          juzNumber: juzStart.id,
+                          anchorRelative: Offset(
+                            juzLoc.wordIndex == 0
+                                ? 0.91
+                                : (1.0 -
+                                          (juzLoc.wordIndex + 0.35) /
+                                              math.max(
+                                                juzLoc.totalWordsInLine,
+                                                1,
+                                              ))
+                                      .clamp(0.14, 0.86),
+                            ((juzLoc.lineIndex + 0.5) /
+                                    math.max(pageData.lines.length, 1))
+                                .clamp(0.06, 0.92),
+                          ),
+                          radius: 64.0,
+                          primaryColor: theme.ornamentPrimary,
+                          secondaryColor: theme.ornamentSecondary,
+                          isDark: theme.isDark,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: blocks,
+              ),
+            ],
           ),
         );
 
@@ -1495,6 +1879,34 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
     );
   }
 
+  /// Locates the exact line and word index where [surahId]:[ayahNumber] begins on this page.
+  ({int lineIndex, int wordIndex, int totalWordsInLine})? _locateVerseInPage(
+    MushafPageData pageData,
+    int surahId,
+    int ayahNumber,
+  ) {
+    for (int lIdx = 0; lIdx < pageData.lines.length; lIdx++) {
+      final line = pageData.lines[lIdx];
+      for (int wIdx = 0; wIdx < line.words.length; wIdx++) {
+        final w = line.words[wIdx];
+        if (w.surahId == surahId && w.ayahNumber == ayahNumber) {
+          return (
+            lineIndex: lIdx,
+            wordIndex: wIdx,
+            totalWordsInLine: line.words.length,
+          );
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Locates the exact line and word index where [juzStart]'s opening verse begins.
+  ({int lineIndex, int wordIndex, int totalWordsInLine})? _locateJuzStartInPage(
+    MushafPageData pageData,
+    JuzInfo juzStart,
+  ) => _locateVerseInPage(pageData, juzStart.startSurah, juzStart.startAyah);
+
   /// Pages 3–604 authentic 15-line Madinah Mushaf (1441H QCF4) layout with
   /// one uniform printed-book font size across all 15 lines of the page.
   Widget _buildStandard15LineBody(
@@ -1509,6 +1921,12 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
     final isIndoPak = widget.controller.isIndoPakScript;
     final isTajweedMode = widget.controller.tajweedColorsEnabled;
     final targetEm = qcf4TargetLineEmForPage(widget.pageNumber);
+    final juzStart = widget.ornateTabletFrame
+        ? null
+        : widget.controller.getJuzStartingOnPage(widget.pageNumber);
+    final juzLoc = juzStart != null
+        ? _locateJuzStartInPage(pageData, juzStart)
+        : null;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1533,7 +1951,7 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
           uniformFontSize = math.min(widthFont, heightFont) * fontScale;
         }
 
-        return Column(
+        final linesColumn = Column(
           children: pageData.lines
               .map((line) {
                 return Expanded(
@@ -1548,6 +1966,49 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
                 );
               })
               .toList(growable: false),
+        );
+
+        if (juzStart == null || juzLoc == null) {
+          return linesColumn;
+        }
+
+        int flexBefore = 0;
+        for (int i = 0; i < juzLoc.lineIndex; i++) {
+          flexBefore += pageData.lines[i].isSurahHeader ? 13 : 10;
+        }
+        final double lineTop = totalFlex > 0
+            ? availHeight * (flexBefore / totalFlex)
+            : (juzLoc.lineIndex * slotHeight);
+        final double anchorY = lineTop + slotHeight * 0.50;
+        final double radius = (slotHeight * 1.48).clamp(46.0, 74.0);
+        final double anchorX = juzLoc.wordIndex == 0
+            ? (availWidth - radius * 0.36)
+            : (availWidth *
+                      (1.0 -
+                          (juzLoc.wordIndex + 0.35) /
+                              math.max(juzLoc.totalWordsInLine, 1)))
+                  .clamp(radius * 0.48, availWidth - radius * 0.48);
+
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ClipRect(
+                  child: CustomPaint(
+                    painter: _JuzStartIlluminatedPainter(
+                      juzNumber: juzStart.id,
+                      anchorCenter: Offset(anchorX, anchorY),
+                      radius: radius,
+                      primaryColor: theme.ornamentPrimary,
+                      secondaryColor: theme.ornamentSecondary,
+                      isDark: theme.isDark,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            linesColumn,
+          ],
         );
       },
     );
@@ -1678,9 +2139,14 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
 
   Widget _buildLastPageKhatmaCompletionButton(MushafThemeData theme) {
     final activeKhatma = widget.controller.activeKhatma;
-    final serialLabel = activeKhatma != null
-        ? 'الختمة #${ArabicUtils.toArabicDigits(activeKhatma.serialNumber)}'
-        : 'الختمة القرآنية';
+    final slotNumber = activeKhatma != null
+        ? widget.controller.openSlotNumberFor(activeKhatma.id)
+        : null;
+    final showSlotBadge =
+        widget.controller.hasMultipleActiveKhatmas && slotNumber != null;
+    final khatmaLabel = activeKhatma != null
+        ? activeKhatma.displayTitle
+        : tr('الختمة القرآنية', 'Quran Khatma', 'ختمِ قرآن');
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8.0),
@@ -1711,19 +2177,46 @@ class _MushafPageWidgetState extends State<MushafPageWidget> {
               ],
             ),
             child: Directionality(
-              textDirection: TextDirection.rtl,
+              textDirection: L10n.dir,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(
-                    Icons.workspace_premium_rounded,
-                    color: Color(0xFFFFD56B),
-                    size: 20,
-                  ),
-                  const SizedBox(width: 8),
+                  if (showSlotBadge) ...[
+                    Container(
+                      width: 20,
+                      height: 20,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFD56B),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 1.2),
+                      ),
+                      child: Text(
+                        L10n.n(slotNumber),
+                        style: const TextStyle(
+                          color: Color(0xFF134E36),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w900,
+                          height: 1.0,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ] else ...[
+                    const Icon(
+                      Icons.workspace_premium_rounded,
+                      color: Color(0xFFFFD56B),
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   Flexible(
                     child: Text(
-                      'إتمام $serialLabel وعرض التقرير',
+                      tr(
+                        'إتمام $khatmaLabel وعرض التقرير',
+                        'Complete $khatmaLabel & View Report',
+                        '$khatmaLabel مکمل کریں اور رپورٹ دیکھیں',
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -2568,6 +3061,188 @@ class _AyahOrnamentPainter extends CustomPainter {
     return oldDelegate.primaryColor != primaryColor ||
         oldDelegate.secondaryColor != secondaryColor ||
         oldDelegate.isSelected != isSelected ||
+        oldDelegate.isDark != isDark;
+  }
+}
+
+/// Delicate, low-contrast illuminated Ottoman-Madinah watermark medallion painted
+/// strictly behind the Quranic calligraphy at the exact start position of each Juz.
+/// Intentionally subtle so every letter and Tashkeel mark remains effortlessly readable.
+class _JuzStartIlluminatedPainter extends CustomPainter {
+  final int juzNumber;
+  final Offset? anchorCenter;
+  final Offset? anchorRelative;
+  final double radius;
+  final Color primaryColor;
+  final Color secondaryColor;
+  final bool isDark;
+
+  const _JuzStartIlluminatedPainter({
+    required this.juzNumber,
+    this.anchorCenter,
+    this.anchorRelative,
+    required this.radius,
+    required this.primaryColor,
+    required this.secondaryColor,
+    required this.isDark,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center =
+        anchorCenter ??
+        Offset(
+          size.width * (anchorRelative?.dx ?? 0.90),
+          size.height * (anchorRelative?.dy ?? 0.08),
+        );
+    final r = radius;
+
+    // 1. Ultra-soft radial paper illumination halo
+    final haloRect = Rect.fromCircle(center: center, radius: r * 1.18);
+    final haloPaint = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          primaryColor.withValues(alpha: isDark ? 0.16 : 0.13),
+          secondaryColor.withValues(alpha: isDark ? 0.08 : 0.06),
+          primaryColor.withValues(alpha: 0.0),
+        ],
+        stops: const [0.0, 0.55, 1.0],
+      ).createShader(haloRect);
+    canvas.drawCircle(center, r * 1.18, haloPaint);
+
+    // 2. 16-scallop delicate outer floral rosette
+    const int petals = 16;
+    final outerPath = Path();
+    for (int i = 0; i < petals; i++) {
+      final a0 = (i * 2.0 * math.pi) / petals;
+      final aMid = ((i + 0.5) * 2.0 * math.pi) / petals;
+      final a1 = ((i + 1.0) * 2.0 * math.pi) / petals;
+      final rValley = r * 0.84;
+      final rCrest = r * 1.02;
+      final p0 = Offset(
+        center.dx + rValley * math.cos(a0),
+        center.dy + rValley * math.sin(a0),
+      );
+      final pCtrl = Offset(
+        center.dx + rCrest * math.cos(aMid),
+        center.dy + rCrest * math.sin(aMid),
+      );
+      final p1 = Offset(
+        center.dx + rValley * math.cos(a1),
+        center.dy + rValley * math.sin(a1),
+      );
+      if (i == 0) {
+        outerPath.moveTo(p0.dx, p0.dy);
+      }
+      outerPath.quadraticBezierTo(pCtrl.dx, pCtrl.dy, p1.dx, p1.dy);
+    }
+    outerPath.close();
+
+    canvas.drawPath(
+      outerPath,
+      Paint()
+        ..color = secondaryColor.withValues(alpha: isDark ? 0.10 : 0.08)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawPath(
+      outerPath,
+      Paint()
+        ..color = primaryColor.withValues(alpha: isDark ? 0.25 : 0.21)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.85,
+    );
+
+    // 3. Classic 8-pointed Rub el Hizb geometric star (two rotated squares)
+    final starRadius = r * 0.72;
+    final starFill = Paint()
+      ..color = primaryColor.withValues(alpha: isDark ? 0.10 : 0.08)
+      ..style = PaintingStyle.fill;
+    final starStroke = Paint()
+      ..color = primaryColor.withValues(alpha: isDark ? 0.28 : 0.23)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.95;
+
+    for (final angleOffset in const [0.0, math.pi / 4.0]) {
+      final sq = Path();
+      for (int i = 0; i < 4; i++) {
+        final a = angleOffset + (i * math.pi / 2.0);
+        final pt = Offset(
+          center.dx + starRadius * math.cos(a),
+          center.dy + starRadius * math.sin(a),
+        );
+        if (i == 0) {
+          sq.moveTo(pt.dx, pt.dy);
+        } else {
+          sq.lineTo(pt.dx, pt.dy);
+        }
+      }
+      sq.close();
+      canvas.drawPath(sq, starFill);
+      canvas.drawPath(sq, starStroke);
+    }
+
+    // 4. Delicate pearled dot accents at the 8 star tips
+    final dotPaint = Paint()
+      ..color = primaryColor.withValues(alpha: isDark ? 0.28 : 0.23)
+      ..style = PaintingStyle.fill;
+    for (int i = 0; i < 8; i++) {
+      final a = i * math.pi / 4.0;
+      final tip = Offset(
+        center.dx + (r * 0.80) * math.cos(a),
+        center.dy + (r * 0.80) * math.sin(a),
+      );
+      canvas.drawCircle(tip, 1.5, dotPaint);
+    }
+
+    // 5. Inner circular filigree core
+    canvas.drawCircle(
+      center,
+      r * 0.44,
+      Paint()
+        ..color = primaryColor.withValues(alpha: isDark ? 0.09 : 0.07)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawCircle(
+      center,
+      r * 0.44,
+      Paint()
+        ..color = primaryColor.withValues(alpha: isDark ? 0.24 : 0.20)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.85,
+    );
+
+    // 6. Whisper-soft Juz number watermark inside the core (never competes with text)
+    final juzDigits = ArabicUtils.toArabicDigits(juzNumber);
+    final labelPainter = TextPainter(
+      text: TextSpan(
+        text: 'الجزء\n$juzDigits',
+        style: TextStyle(
+          color: primaryColor.withValues(alpha: isDark ? 0.26 : 0.21),
+          fontSize: (r * 0.22).clamp(10.0, 14.5),
+          height: 1.05,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.rtl,
+    )..layout();
+    labelPainter.paint(
+      canvas,
+      Offset(
+        center.dx - labelPainter.width / 2.0,
+        center.dy - labelPainter.height / 2.0,
+      ),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _JuzStartIlluminatedPainter oldDelegate) {
+    return oldDelegate.juzNumber != juzNumber ||
+        oldDelegate.anchorCenter != anchorCenter ||
+        oldDelegate.anchorRelative != anchorRelative ||
+        oldDelegate.radius != radius ||
+        oldDelegate.primaryColor != primaryColor ||
+        oldDelegate.secondaryColor != secondaryColor ||
         oldDelegate.isDark != isDark;
   }
 }

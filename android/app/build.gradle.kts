@@ -61,6 +61,7 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("com.google.android.play:review:2.0.2")
 }
 
 flutter {

@@ -11,6 +11,7 @@ class ReaderHudOverlay extends StatefulWidget {
   final VoidCallback onOpenSearch;
   final VoidCallback onOpenBookmarks;
   final VoidCallback onOpenKhatma;
+  final VoidCallback? onOpenKhatmaSwitcher;
   final VoidCallback onOpenSettings;
 
   const ReaderHudOverlay({
@@ -20,6 +21,7 @@ class ReaderHudOverlay extends StatefulWidget {
     required this.onOpenSearch,
     required this.onOpenBookmarks,
     required this.onOpenKhatma,
+    this.onOpenKhatmaSwitcher,
     required this.onOpenSettings,
   });
 
@@ -272,62 +274,124 @@ class _ReaderHudOverlayState extends State<ReaderHudOverlay> {
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              InkWell(
-                                borderRadius: BorderRadius.circular(8),
-                                onTap: widget.onOpenKhatma,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 9,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color:
-                                        widget.controller.activeKhatma != null
-                                        ? const Color(0xFF2B8A62)
-                                        : theme.hudSurface,
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(
-                                      color:
-                                          widget.controller.activeKhatma != null
-                                          ? const Color(0xFF2B8A62)
-                                          : theme.ornamentSecondary.withValues(
-                                              alpha: 0.45,
+                              Builder(
+                                builder: (context) {
+                                  final active = widget.controller.activeKhatma;
+                                  final slot = active != null
+                                      ? widget.controller.openSlotNumberFor(
+                                          active.id,
+                                        )
+                                      : null;
+                                  final showSlot =
+                                      widget
+                                          .controller
+                                          .hasMultipleActiveKhatmas &&
+                                      slot != null;
+                                  return Flexible(
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(8),
+                                      onTap:
+                                          widget.onOpenKhatmaSwitcher ??
+                                          widget.onOpenKhatma,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 9,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: active != null
+                                              ? const Color(0xFF2B8A62)
+                                              : theme.hudSurface,
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          border: Border.all(
+                                            color: active != null
+                                                ? const Color(0xFF2B8A62)
+                                                : theme.ornamentSecondary
+                                                      .withValues(alpha: 0.45),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (showSlot) ...[
+                                              Container(
+                                                width: 17,
+                                                height: 17,
+                                                alignment: Alignment.center,
+                                                decoration: BoxDecoration(
+                                                  color: Colors.white,
+                                                  shape: BoxShape.circle,
+                                                  border: Border.all(
+                                                    color: const Color(
+                                                      0xFF1F7A53,
+                                                    ),
+                                                    width: 1.0,
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  L10n.n(slot),
+                                                  style: const TextStyle(
+                                                    color: Color(0xFF1F7A53),
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w900,
+                                                    height: 1.0,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 5),
+                                            ] else ...[
+                                              Icon(
+                                                Icons.workspace_premium_rounded,
+                                                size: 15,
+                                                color: active != null
+                                                    ? Colors.white
+                                                    : theme.ornamentSecondary,
+                                              ),
+                                              const SizedBox(width: 4),
+                                            ],
+                                            Flexible(
+                                              child: Text(
+                                                active != null
+                                                    ? active.displayTitle
+                                                    : tr(
+                                                        'قراءة حرة',
+                                                        'Free reading',
+                                                        'آزاد تلاوت',
+                                                      ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: active != null
+                                                      ? Colors.white
+                                                      : theme.hudText,
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
                                             ),
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.workspace_premium_rounded,
-                                        size: 15,
-                                        color:
-                                            widget.controller.activeKhatma !=
-                                                null
-                                            ? Colors.white
-                                            : theme.ornamentSecondary,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        widget.controller.activeKhatma != null
-                                            ? tr(
-                                                'الختمة #${ArabicUtils.toArabicDigits(widget.controller.activeKhatma!.serialNumber)}',
-                                                'Khatma #${widget.controller.activeKhatma!.serialNumber}',
-                                              )
-                                            : tr('قراءة حرة', 'Free reading'),
-                                        style: TextStyle(
-                                          color:
-                                              widget.controller.activeKhatma !=
-                                                  null
-                                              ? Colors.white
-                                              : theme.hudText,
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w700,
+                                            if (active != null) ...[
+                                              const SizedBox(width: 2),
+                                              Icon(
+                                                widget
+                                                        .controller
+                                                        .hasMultipleActiveKhatmas
+                                                    ? Icons.unfold_more_rounded
+                                                    : Icons
+                                                          .keyboard_arrow_up_rounded,
+                                                size: 14,
+                                                color: Colors.white.withValues(
+                                                  alpha: 0.9,
+                                                ),
+                                              ),
+                                            ],
+                                          ],
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                ),
+                                    ),
+                                  );
+                                },
                               ),
                               Flexible(
                                 child: Text(

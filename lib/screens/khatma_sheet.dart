@@ -42,6 +42,20 @@ Future<KhatmaRecord?> showStartNewKhatmaDialog(
   );
 }
 
+/// Shows a dialog allowing the user to rename any active or completed Khatma.
+Future<KhatmaRecord?> showRenameKhatmaDialog(
+  BuildContext context, {
+  required MushafController controller,
+  required KhatmaRecord khatma,
+}) async {
+  return showDialog<KhatmaRecord>(
+    context: context,
+    barrierDismissible: true,
+    builder: (dialogCtx) =>
+        _RenameKhatmaDialog(controller: controller, khatma: khatma),
+  );
+}
+
 /// Opens the celebratory Full Khatma Report modal dialog/sheet.
 Future<void> showKhatmaReportModal(
   BuildContext context, {
@@ -94,6 +108,7 @@ class _KhatmaSheetState extends State<KhatmaSheet>
       listenable: widget.controller,
       builder: (context, _) {
         final theme = widget.controller.theme;
+        final openKhatmas = widget.controller.activeKhatmas;
         final activeKhatma = widget.controller.activeKhatma;
         final completedList = widget.controller.completedKhatmas;
 
@@ -174,11 +189,24 @@ class _KhatmaSheetState extends State<KhatmaSheet>
                       fontWeight: FontWeight.w700,
                     ),
                     tabs: [
-                      Tab(text: tr('الختمة الحالية', 'Current Khatma')),
+                      Tab(
+                        text: openKhatmas.length >= 2
+                            ? tr(
+                                'الختمات المفتوحة (${ArabicUtils.toArabicDigits(openKhatmas.length)})',
+                                'Open Khatmas (${openKhatmas.length})',
+                                'جاری ختمے (${ArabicUtils.toArabicDigits(openKhatmas.length)})',
+                              )
+                            : tr(
+                                'الختمة الحالية',
+                                'Current Khatma',
+                                'موجودہ ختمہ',
+                              ),
+                      ),
                       Tab(
                         text: tr(
                           'الختمات المكتملة (${ArabicUtils.toArabicDigits(completedList.length)})',
                           'Completed (${completedList.length})',
+                          'مکمل ختمے (${ArabicUtils.toArabicDigits(completedList.length)})',
                         ),
                       ),
                     ],
@@ -194,6 +222,7 @@ class _KhatmaSheetState extends State<KhatmaSheet>
                           : _buildActiveKhatmaView(
                               context,
                               activeKhatma,
+                              openKhatmas,
                               theme,
                             ),
                       _buildCompletedKhatmasTab(context, completedList, theme),
@@ -335,16 +364,288 @@ class _KhatmaSheetState extends State<KhatmaSheet>
   Widget _buildActiveKhatmaView(
     BuildContext context,
     KhatmaRecord khatma,
+    List<KhatmaRecord> openKhatmas,
     MushafThemeData theme,
   ) {
     final mark = khatma.currentMark;
     final prevMark = khatma.previousMark;
     final percent = (khatma.progressRatio * 100).clamp(0.0, 100.0);
     final liveReport = widget.controller.generateKhatmaReport(khatma);
+    final hasMultipleOpen = openKhatmas.length >= 2;
+    final currentSlot = widget.controller.openSlotNumberFor(khatma.id);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
       children: [
+        // 0. Open Khatmas List (with Add New Khatma & quick selection / rename)
+        Container(
+          margin: const EdgeInsets.only(bottom: 14),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: theme.ornamentFill,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: theme.pageInnerBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.layers_rounded,
+                        size: 18,
+                        color: Color(0xFF2B8A62),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        tr(
+                          'الختمات المفتوحة (${ArabicUtils.toArabicDigits(openKhatmas.length)})',
+                          'Open Khatmas (${openKhatmas.length})',
+                          'جاری ختمے (${ArabicUtils.toArabicDigits(openKhatmas.length)})',
+                        ),
+                        style: TextStyle(
+                          color: theme.glyphColor,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      backgroundColor: const Color(0xFF2B8A62),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                    ),
+                    onPressed: () async {
+                      final created = await showStartNewKhatmaDialog(
+                        context,
+                        controller: widget.controller,
+                      );
+                      if (!context.mounted || created == null) return;
+                      ScaffoldMessenger.of(context)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          SnackBar(
+                            behavior: SnackBarBehavior.floating,
+                            backgroundColor: theme.hudSurface,
+                            content: Directionality(
+                              textDirection: L10n.dir,
+                              child: Text(
+                                tr(
+                                  'بدأت ${created.displayTitle} على بركة الله!',
+                                  '${created.displayTitle} started!',
+                                  '${created.displayTitle} شروع ہو گیا!',
+                                ),
+                                style: TextStyle(color: theme.hudText),
+                              ),
+                            ),
+                          ),
+                        );
+                    },
+                    icon: const Icon(Icons.add_rounded, size: 16),
+                    label: Text(
+                      tr('ختمة جديدة', 'New Khatma', 'نیا ختمہ'),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              for (int i = 0; i < openKhatmas.length; i++) ...[
+                if (i > 0) const SizedBox(height: 6),
+                Builder(
+                  builder: (_) {
+                    final item = openKhatmas[i];
+                    final slot = i + 1;
+                    final isSelected = item.id == khatma.id;
+                    final itemMark = item.currentMark;
+                    final itemPct = (item.progressRatio * 100).clamp(
+                      0.0,
+                      100.0,
+                    );
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () {
+                        widget.controller.selectActiveKhatma(item.id);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? const Color(0xFF2B8A62).withValues(alpha: 0.13)
+                              : theme.pageBackground,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isSelected
+                                ? const Color(0xFF2B8A62)
+                                : theme.pageInnerBorder,
+                            width: isSelected ? 1.5 : 1.0,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            if (hasMultipleOpen) ...[
+                              Container(
+                                width: 25,
+                                height: 25,
+                                alignment: Alignment.center,
+                                decoration: const BoxDecoration(
+                                  color: Color(0xFF1F7A53),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Text(
+                                  L10n.n(slot),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w900,
+                                    height: 1.0,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                            ] else ...[
+                              const Icon(
+                                Icons.flag_rounded,
+                                size: 18,
+                                color: Color(0xFF2B8A62),
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          item.displayTitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: theme.glyphColor,
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                      if (isSelected && hasMultipleOpen) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 1.5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF2B8A62),
+                                            borderRadius: BorderRadius.circular(
+                                              6,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            tr('النشطة', 'Active', 'فعال'),
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    itemMark != null
+                                        ? tr(
+                                            'سورة ${itemMark.surahNameArabic} • ص ${ArabicUtils.toArabicDigits(itemMark.pageNumber)} • ${ArabicUtils.toArabicDigits(itemPct.toStringAsFixed(0))}٪',
+                                            'Surah ${itemMark.surahNameArabic} • p. ${itemMark.pageNumber} • ${itemPct.toStringAsFixed(0)}%',
+                                            'سورۃ ${itemMark.surahNameArabic} • ص ${ArabicUtils.toArabicDigits(itemMark.pageNumber)} • ${ArabicUtils.toArabicDigits(itemPct.toStringAsFixed(0))}٪',
+                                          )
+                                        : tr(
+                                            'البداية (ص ١) • ٠٪',
+                                            'Start (p. 1) • 0%',
+                                            'آغاز (ص ١) • ٠٪',
+                                          ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: theme.secondaryTextColor,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: tr(
+                                'إعادة تسمية',
+                                'Rename',
+                                'نام تبدیل کریں',
+                              ),
+                              icon: Icon(
+                                Icons.edit_outlined,
+                                size: 18,
+                                color: theme.ornamentPrimary,
+                              ),
+                              onPressed: () => showRenameKhatmaDialog(
+                                context,
+                                controller: widget.controller,
+                                khatma: item,
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: tr(
+                                'الانتقال للعلامة',
+                                'Jump to Mark',
+                                'نشان پر جائیں',
+                              ),
+                              icon: const Icon(
+                                Icons.menu_book_rounded,
+                                size: 18,
+                                color: Color(0xFF2B8A62),
+                              ),
+                              onPressed: () {
+                                Navigator.of(context).pop();
+                                widget.controller.selectActiveKhatma(
+                                  item.id,
+                                  jumpToMark: true,
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
+
         // 1. Active Khatma Summary Card
         Container(
           padding: const EdgeInsets.all(16),
@@ -359,36 +660,79 @@ class _KhatmaSheetState extends State<KhatmaSheet>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: theme.ornamentPrimary,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '#${ArabicUtils.toArabicDigits(khatma.serialNumber)}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
+                  Expanded(
+                    child: Row(
+                      children: [
+                        if (hasMultipleOpen && currentSlot != null)
+                          Container(
+                            width: 28,
+                            height: 28,
+                            alignment: Alignment.center,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF1F7A53),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Text(
+                              L10n.n(currentSlot),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          )
+                        else
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.ornamentPrimary,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '#${ArabicUtils.toArabicDigits(khatma.serialNumber)}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            khatma.displayTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: theme.glyphColor,
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        khatma.displayTitle,
-                        style: TextStyle(
-                          color: theme.glyphColor,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: tr(
+                            'إعادة تسمية الختمة',
+                            'Rename Khatma',
+                            'ختمہ کا نام تبدیل کریں',
+                          ),
+                          icon: Icon(
+                            Icons.edit_outlined,
+                            color: theme.ornamentPrimary,
+                            size: 18,
+                          ),
+                          onPressed: () => showRenameKhatmaDialog(
+                            context,
+                            controller: widget.controller,
+                            khatma: khatma,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                   Row(
                     children: [
@@ -400,7 +744,7 @@ class _KhatmaSheetState extends State<KhatmaSheet>
                           fontWeight: FontWeight.w800,
                         ),
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: 2),
                       IconButton(
                         visualDensity: VisualDensity.compact,
                         tooltip: tr('حذف هذه الختمة', 'Delete this Khatma'),
@@ -909,7 +1253,7 @@ class _KhatmaSheetState extends State<KhatmaSheet>
                     child: TextButton.icon(
                       onPressed: () async {
                         final completed = await widget.controller
-                            .completeActiveKhatma();
+                            .completeActiveKhatma(khatmaId: khatma.id);
                         if (!context.mounted || completed == null) return;
                         await showKhatmaReportModal(
                           context,
@@ -1164,23 +1508,47 @@ class _KhatmaSheetState extends State<KhatmaSheet>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.verified_rounded,
-                        color: Color(0xFF2B8A62),
-                        size: 20,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        'الختمة رقم ${ArabicUtils.toArabicDigits(khatma.serialNumber)}',
-                        style: TextStyle(
-                          color: theme.glyphColor,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
+                  Expanded(
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.verified_rounded,
+                          color: Color(0xFF2B8A62),
+                          size: 20,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            khatma.displayTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: theme.glyphColor,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: tr(
+                            'إعادة تسمية',
+                            'Rename',
+                            'نام تبدیل کریں',
+                          ),
+                          icon: Icon(
+                            Icons.edit_outlined,
+                            color: theme.ornamentPrimary,
+                            size: 17,
+                          ),
+                          onPressed: () => showRenameKhatmaDialog(
+                            context,
+                            controller: widget.controller,
+                            khatma: khatma,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -2184,8 +2552,9 @@ class _StartupKhatmaPromptDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = controller.theme;
-    final activeKhatma = controller.activeKhatma;
-    final mark = activeKhatma?.currentMark;
+    final openKhatmas = controller.activeKhatmas;
+    final focusedId = controller.activeKhatma?.id;
+    final showSlotNumbers = openKhatmas.length >= 2;
 
     return Directionality(
       textDirection: L10n.dir,
@@ -2256,24 +2625,46 @@ class _StartupKhatmaPromptDialog extends StatelessWidget {
               ),
               const SizedBox(height: 14),
 
-              // Option 1: Continue Active Khatma (only if an active Khatma exists)
-              if (activeKhatma != null) ...[
-                _StartupOptionCard(
-                  icon: Icons.flag_rounded,
-                  title: tr(
-                    'مواصلة الختمة الحالية (${activeKhatma.displayTitle})',
-                    'Continue ${activeKhatma.displayTitle}',
-                  ),
-                  subtitle: mark != null
-                      ? 'الموضع الحالي: سورة ${mark.surahNameArabic} • الآية ${ArabicUtils.toArabicDigits(mark.ayahNumber)} (ص ${ArabicUtils.toArabicDigits(mark.pageNumber)})'
-                      : 'البداية: سورة الفاتحة • الآية ١ (ص ١)',
-                  isPrimary: true,
-                  theme: theme,
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    controller.goToPage(
-                      mark?.pageNumber ?? 1,
-                      highlightVerseKey: mark?.verseKey ?? '1:1',
+              // Option 1: Continue any Open Khatma (lists all open Khatmas when 2+)
+              for (int i = 0; i < openKhatmas.length; i++) ...[
+                Builder(
+                  builder: (_) {
+                    final k = openKhatmas[i];
+                    final slot = i + 1;
+                    final mark = k.currentMark;
+                    final pct = (k.progressRatio * 100).clamp(0.0, 100.0);
+                    final isFocused = k.id == focusedId;
+                    return _StartupOptionCard(
+                      icon: Icons.flag_rounded,
+                      badgeNumber: showSlotNumbers ? slot : null,
+                      title: showSlotNumbers
+                          ? tr(
+                              'مواصلة ${k.displayTitle}',
+                              'Continue ${k.displayTitle}',
+                              '${k.displayTitle} جاری رکھیں',
+                            )
+                          : tr(
+                              'مواصلة الختمة الحالية (${k.displayTitle})',
+                              'Continue ${k.displayTitle}',
+                              'موجودہ ختمہ جاری رکھیں (${k.displayTitle})',
+                            ),
+                      subtitle: mark != null
+                          ? tr(
+                              'سورة ${mark.surahNameArabic} • الآية ${ArabicUtils.toArabicDigits(mark.ayahNumber)} (ص ${ArabicUtils.toArabicDigits(mark.pageNumber)}) • ${ArabicUtils.toArabicDigits(pct.toStringAsFixed(0))}٪',
+                              'Surah ${mark.surahNameArabic} • Ayah ${mark.ayahNumber} (p. ${mark.pageNumber}) • ${pct.toStringAsFixed(0)}%',
+                              'سورۃ ${mark.surahNameArabic} • آیت ${ArabicUtils.toArabicDigits(mark.ayahNumber)} (ص ${ArabicUtils.toArabicDigits(mark.pageNumber)}) • ${ArabicUtils.toArabicDigits(pct.toStringAsFixed(0))}٪',
+                            )
+                          : tr(
+                              'البداية: سورة الفاتحة • الآية ١ (ص ١)',
+                              'Start: Surah Al-Fatihah • Ayah 1 (p. 1)',
+                              'آغاز: سورۃ الفاتحہ • آیت ١ (ص ١)',
+                            ),
+                      isPrimary: isFocused,
+                      theme: theme,
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        controller.selectActiveKhatma(k.id, jumpToMark: true);
+                      },
                     );
                   },
                 ),
@@ -2288,7 +2679,7 @@ class _StartupKhatmaPromptDialog extends StatelessWidget {
                   'بدء ختمة من أول المصحف، أو استكمال ختمة بدأتها في مصحف ورقي أو جهاز آخر',
                   'Start from Al-Fatihah, or continue a Khatma from a physical Mushaf or another device',
                 ),
-                isPrimary: activeKhatma == null,
+                isPrimary: openKhatmas.isEmpty,
                 theme: theme,
                 onTap: () async {
                   Navigator.of(context).pop();
@@ -2343,6 +2734,7 @@ class _StartupKhatmaPromptDialog extends StatelessWidget {
 
 class _StartupOptionCard extends StatelessWidget {
   final IconData icon;
+  final int? badgeNumber;
   final String title;
   final String subtitle;
   final bool isPrimary;
@@ -2351,6 +2743,7 @@ class _StartupOptionCard extends StatelessWidget {
 
   const _StartupOptionCard({
     required this.icon,
+    this.badgeNumber,
     required this.title,
     required this.subtitle,
     required this.isPrimary,
@@ -2380,20 +2773,39 @@ class _StartupOptionCard extends StatelessWidget {
             Container(
               width: 40,
               height: 40,
+              alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: isPrimary ? theme.ornamentPrimary : theme.pageBackground,
-                borderRadius: BorderRadius.circular(10),
+                color: badgeNumber != null
+                    ? const Color(0xFF1F7A53)
+                    : (isPrimary ? theme.ornamentPrimary : theme.pageBackground),
+                shape: badgeNumber != null
+                    ? BoxShape.circle
+                    : BoxShape.rectangle,
+                borderRadius: badgeNumber != null
+                    ? null
+                    : BorderRadius.circular(10),
                 border: Border.all(
-                  color: isPrimary
-                      ? theme.ornamentPrimary
-                      : theme.pageInnerBorder,
+                  color: badgeNumber != null
+                      ? const Color(0xFF1F7A53)
+                      : (isPrimary
+                            ? theme.ornamentPrimary
+                            : theme.pageInnerBorder),
                 ),
               ),
-              child: Icon(
-                icon,
-                color: isPrimary ? Colors.white : theme.ornamentPrimary,
-                size: 21,
-              ),
+              child: badgeNumber != null
+                  ? Text(
+                      L10n.n(badgeNumber!),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    )
+                  : Icon(
+                      icon,
+                      color: isPrimary ? Colors.white : theme.ornamentPrimary,
+                      size: 21,
+                    ),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -2446,6 +2858,7 @@ class _StartNewKhatmaDialog extends StatefulWidget {
 }
 
 class _StartNewKhatmaDialogState extends State<_StartNewKhatmaDialog> {
+  final TextEditingController _titleController = TextEditingController();
   int _selectedSurahId = 1;
   int _selectedAyahNumber = 1;
   DateTime _selectedStartDate = DateTime.now();
@@ -2456,6 +2869,12 @@ class _StartNewKhatmaDialogState extends State<_StartNewKhatmaDialog> {
   void initState() {
     super.initState();
     _loadAyahPreview();
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadAyahPreview() async {
@@ -2517,6 +2936,7 @@ class _StartNewKhatmaDialogState extends State<_StartNewKhatmaDialog> {
         _previewAyahRecord ?? await widget.controller.getAyahRecord(verseKey);
 
     final created = await widget.controller.startNewKhatma(
+      customTitle: _titleController.text.trim(),
       startedAt: _selectedStartDate,
       initialAyah: ayahRecord,
     );
@@ -2645,6 +3065,97 @@ class _StartNewKhatmaDialogState extends State<_StartNewKhatmaDialog> {
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 16),
+
+              // Section 0: Custom Khatma Name (optional, with 1-tap presets)
+              Row(
+                children: [
+                  Icon(
+                    Icons.label_outline_rounded,
+                    size: 18,
+                    color: theme.ornamentPrimary,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    tr(
+                      'اسم الختمة (اختياري)',
+                      'Khatma Name (Optional)',
+                      'ختمہ کا نام (اختیاری)',
+                    ),
+                    style: TextStyle(
+                      color: theme.glyphColor,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _titleController,
+                textDirection: L10n.dir,
+                maxLength: 40,
+                style: TextStyle(
+                  color: theme.glyphColor,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+                decoration: InputDecoration(
+                  counterText: '',
+                  filled: true,
+                  fillColor: theme.ornamentFill,
+                  hintText: tr(
+                    'مثال: ختمة رمضان، ختمة الفجر، ختمة التدبر...',
+                    'e.g. Ramadan Khatma, Fajr Khatma, Reflection...',
+                    'مثال: رمضان ختمہ، فجر ختمہ، تدبر ختمہ...',
+                  ),
+                  hintStyle: TextStyle(
+                    color: theme.secondaryTextColor.withValues(alpha: 0.75),
+                    fontSize: 12.5,
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 11,
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: theme.pageInnerBorder),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(
+                      color: theme.ornamentPrimary,
+                      width: 1.5,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final preset in _khatmaNamePresets())
+                    ActionChip(
+                      label: Text(
+                        preset,
+                        style: TextStyle(
+                          color: theme.glyphColor,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      backgroundColor: theme.ornamentFill,
+                      side: BorderSide(color: theme.pageInnerBorder),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        setState(() {
+                          _titleController.text = preset;
+                        });
+                      },
+                    ),
+                ],
               ),
               const SizedBox(height: 16),
 
@@ -3236,4 +3747,186 @@ class _DiagonalStripePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+List<String> _khatmaNamePresets() => [
+  tr('ختمة التلاوة', 'Recitation Khatma', 'تلاوت کا ختمہ'),
+  tr('ختمة رمضان', 'Ramadan Khatma', 'رمضان ختمہ'),
+  tr('ختمة التدبر', 'Reflection Khatma', 'تدبر ختمہ'),
+  tr('ختمة الفجر', 'Fajr Khatma', 'فجر ختمہ'),
+  tr('ختمة الحفظ', 'Memorization Khatma', 'حفظ ختمہ'),
+];
+
+class _RenameKhatmaDialog extends StatefulWidget {
+  final MushafController controller;
+  final KhatmaRecord khatma;
+
+  const _RenameKhatmaDialog({required this.controller, required this.khatma});
+
+  @override
+  State<_RenameKhatmaDialog> createState() => _RenameKhatmaDialogState();
+}
+
+class _RenameKhatmaDialogState extends State<_RenameKhatmaDialog> {
+  late final TextEditingController _nameController;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.khatma.displayTitle);
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final updated = await widget.controller.renameKhatma(
+      widget.khatma.id,
+      _nameController.text,
+    );
+    if (!mounted) return;
+    Navigator.of(context).pop(updated);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = widget.controller.theme;
+    return Directionality(
+      textDirection: L10n.dir,
+      child: AlertDialog(
+        backgroundColor: theme.pageBackground,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: theme.ornamentPrimary, width: 1.5),
+        ),
+        title: Row(
+          children: [
+            Icon(Icons.edit_rounded, color: theme.ornamentPrimary, size: 22),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                tr(
+                  'إعادة تسمية الختمة',
+                  'Rename Khatma',
+                  'ختمہ کا نام تبدیل کریں',
+                ),
+                style: TextStyle(
+                  color: theme.glyphColor,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _nameController,
+                autofocus: true,
+                textDirection: L10n.dir,
+                maxLength: 40,
+                onSubmitted: (_) => _save(),
+                style: TextStyle(
+                  color: theme.glyphColor,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+                decoration: InputDecoration(
+                  counterText: '',
+                  filled: true,
+                  fillColor: theme.ornamentFill,
+                  hintText: tr(
+                    'أدخل اسماً جديداً للختمة...',
+                    'Enter a new Khatma name...',
+                    'ختمہ کا نیا نام لکھیں...',
+                  ),
+                  hintStyle: TextStyle(
+                    color: theme.secondaryTextColor.withValues(alpha: 0.75),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 12,
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: theme.pageInnerBorder),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(
+                      color: theme.ornamentPrimary,
+                      width: 1.5,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final preset in _khatmaNamePresets())
+                    ActionChip(
+                      label: Text(
+                        preset,
+                        style: TextStyle(
+                          color: theme.glyphColor,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      backgroundColor: theme.ornamentFill,
+                      side: BorderSide(color: theme.pageInnerBorder),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        setState(() {
+                          _nameController.text = preset;
+                        });
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.of(context).pop(),
+            child: Text(
+              tr('إلغاء', 'Cancel', 'منسوخ'),
+              style: TextStyle(
+                color: theme.secondaryTextColor,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF2B8A62),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: _saving ? null : _save,
+            icon: const Icon(Icons.check_rounded, size: 18),
+            label: Text(
+              tr('حفظ الاسم', 'Save Name', 'محفوظ کریں'),
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

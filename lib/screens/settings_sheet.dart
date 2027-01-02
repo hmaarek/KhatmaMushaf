@@ -186,6 +186,9 @@ class _SettingsSheetState extends State<SettingsSheet> {
     final tajweedPart = controller.tajweedColorsEnabled
         ? ' • ${tr('التجويد الملون', 'Tajweed Colors', 'رنگین تجوید')}'
         : '';
+    final largeFontPart = controller.largeFontMode
+        ? ' • ${tr('الخط الكبير', 'Large Font', 'بڑا خط')}'
+        : '';
 
     final scrollLabel = controller.verticalScroll
         ? tr('تمرير عمودي', 'Vertical scroll', 'عمودی اسکرول')
@@ -308,7 +311,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
             'ظاہری شکل، خط اور تجوید',
           ),
           subtitle:
-              '$scriptLabel$tajweedPart • ${tr(theme.arabicLabel, theme.name)}',
+              '$scriptLabel$tajweedPart$largeFontPart • ${tr(theme.arabicLabel, theme.name)}',
           theme: theme,
           onTap: () =>
               setState(() => _page = _SettingsSubPage.displayAndScript),
@@ -672,6 +675,141 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 );
               })
               .toList(growable: false),
+        ),
+
+        const SizedBox(height: 18),
+        // Large-Font Accessibility Mode (Vision Impaired)
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+          decoration: BoxDecoration(
+            color: controller.largeFontMode
+                ? (theme.isDark
+                      ? const Color(0xFF122233)
+                      : const Color(0xFFE8F4FD))
+                : theme.ornamentFill,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: controller.largeFontMode
+                  ? (theme.isDark
+                        ? const Color(0xFF78C3F5)
+                        : const Color(0xFF1D6E9E))
+                  : theme.pageInnerBorder,
+              width: controller.largeFontMode ? 1.7 : 1.0,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                activeThumbColor: const Color(0xFF1D6E9E),
+                secondary: Icon(
+                  Icons.accessibility_new_rounded,
+                  color: controller.largeFontMode
+                      ? (theme.isDark
+                            ? const Color(0xFF78C3F5)
+                            : const Color(0xFF1D6E9E))
+                      : theme.ornamentPrimary,
+                ),
+                value: controller.largeFontMode,
+                onChanged: controller.setLargeFontMode,
+                title: Text(
+                  tr(
+                    'وضع الخط الكبير (لضعاف البصر)',
+                    'Large-Font Mode (Vision Accessibility)',
+                    'بڑے خط کا موڈ (کمزور بصارت کے لیے)',
+                  ),
+                  style: TextStyle(
+                    color: theme.glyphColor,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                subtitle: Text(
+                  tr(
+                    'خط كبير جداً (٣–٤ كلمات في السطر) مع تظليل أزرق فاتح لكل آية وفواصل مزدوجة بين الصفحات',
+                    'Very large font (3–4 words per line) with soft light-blue shaded ayah blocks and clean double-line page dividers',
+                    'بہت بڑا خط (فی سطر ٣–٤ الفاظ)، ہر آیت پر ہلکا نیلا سایہ اور صفحات کے درمیان دوہری لکیر',
+                  ),
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 12,
+                    height: 1.38,
+                  ),
+                ),
+              ),
+              if (controller.largeFontMode) ...[
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    for (final level in LargeFontSizeLevel.values)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () =>
+                                controller.setLargeFontSizeLevel(level),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 8,
+                                horizontal: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: controller.largeFontSizeLevel == level
+                                    ? const Color(0xFF1D6E9E)
+                                    : theme.pageBackground,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: controller.largeFontSizeLevel == level
+                                      ? const Color(0xFF1D6E9E)
+                                      : theme.pageInnerBorder,
+                                  width: controller.largeFontSizeLevel == level
+                                      ? 1.6
+                                      : 1.0,
+                                ),
+                              ),
+                              child: Column(
+                                children: [
+                                  Text(
+                                    level.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color:
+                                          controller.largeFontSizeLevel == level
+                                          ? Colors.white
+                                          : theme.glyphColor,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    level.wordsHint,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color:
+                                          controller.largeFontSizeLevel == level
+                                          ? Colors.white.withValues(alpha: 0.9)
+                                          : theme.secondaryTextColor,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
         ),
 
         const SizedBox(height: 18),

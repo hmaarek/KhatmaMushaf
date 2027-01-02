@@ -125,6 +125,7 @@ class _ShareAyahsSheetState extends State<_ShareAyahsSheet>
   static const int _maxVideoRecitationAyahs = 7;
   static const String _prefHideAppReference = 'mushaf_share_hide_app_ref';
   static const String _prefMinimalCardLayout = 'mushaf_share_minimal_layout';
+  static const String _prefAttachLinkCaption = 'mushaf_share_attach_link';
 
   final GlobalKey _cardBoundaryKey = GlobalKey();
   late final AnimationController _ambientLightController;
@@ -143,6 +144,7 @@ class _ShareAyahsSheetState extends State<_ShareAyahsSheet>
   SharePhotoTextTone _photoTextTone = SharePhotoTextTone.ivoryWhite;
   bool _hideAppReference = false;
   bool _minimalCardLayout = false;
+  bool _attachAppLink = true;
   bool _pickingImage = false;
 
   List<AyahRecord> _ayahs = const <AyahRecord>[];
@@ -194,11 +196,15 @@ class _ShareAyahsSheetState extends State<_ShareAyahsSheet>
       final prefs = await SharedPreferences.getInstance();
       final hideRef = prefs.getBool(_prefHideAppReference) ?? false;
       final minimal = prefs.getBool(_prefMinimalCardLayout) ?? false;
+      final attachLink = prefs.getBool(_prefAttachLinkCaption) ?? true;
       if (mounted &&
-          (hideRef != _hideAppReference || minimal != _minimalCardLayout)) {
+          (hideRef != _hideAppReference ||
+              minimal != _minimalCardLayout ||
+              attachLink != _attachAppLink)) {
         setState(() {
           _hideAppReference = hideRef;
           _minimalCardLayout = minimal;
+          _attachAppLink = attachLink;
         });
       }
     } catch (_) {}
@@ -217,6 +223,14 @@ class _ShareAyahsSheetState extends State<_ShareAyahsSheet>
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_prefMinimalCardLayout, value);
+    } catch (_) {}
+  }
+
+  Future<void> _setAttachAppLink(bool value) async {
+    setState(() => _attachAppLink = value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefAttachLinkCaption, value);
     } catch (_) {}
   }
 
@@ -417,6 +431,8 @@ class _ShareAyahsSheetState extends State<_ShareAyahsSheet>
     return '[$surahTitle | $_ayahRangeLabel | $_juzAndPageLabel]';
   }
 
+  String get _mediaShareCaption => MushafSystemService.landingPageUrl;
+
   String _buildFormattedShareText({required bool withTashkeel}) {
     final buf = StringBuffer();
     for (int i = 0; i < _ayahs.length; i++) {
@@ -467,7 +483,7 @@ class _ShareAyahsSheetState extends State<_ShareAyahsSheet>
         if (pngBytes == null) return;
         await MushafSystemService.instance.shareImageBytes(
           pngBytes,
-          caption: _metadataFooterLine,
+          caption: _attachAppLink ? _mediaShareCaption : null,
         );
       } else if (_format == AyahShareFormat.videoWithRecitation) {
         // Step 1: Capture the decorated card (which includes the Reciter badge)
@@ -544,7 +560,7 @@ class _ShareAyahsSheetState extends State<_ShareAyahsSheet>
             .createAndShareRecitationVideo(
               pngBytes: pngBytes,
               audioFilePaths: audioPaths,
-              caption: _metadataFooterLine,
+              caption: _attachAppLink ? _mediaShareCaption : null,
               onProgress: (progress) {
                 if (!mounted || _cancelRequested) return;
                 setState(() {
@@ -1925,6 +1941,72 @@ class _ShareAyahsSheetState extends State<_ShareAyahsSheet>
                                   ),
                                 ),
                               ),
+                              // Attach Text & App Landing Page Link Toggle (for Image & Video shares)
+                              InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: _sharing
+                                    ? null
+                                    : () =>
+                                        _setAttachAppLink(!_attachAppLink),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 2,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.link_rounded,
+                                        size: 16,
+                                        color: theme.ornamentPrimary,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              tr(
+                                                'إرفاق رابط التطبيق مع الملف',
+                                                'Attach app link with shared file',
+                                                'فائل کے ساتھ ایپ کا لنک شامل کریں',
+                                              ),
+                                              style: TextStyle(
+                                                color: theme.glyphColor,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            if (_attachAppLink)
+                                              Text(
+                                                MushafSystemService
+                                                    .landingPageUrl,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: theme.ornamentPrimary,
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      Transform.scale(
+                                        scale: 0.82,
+                                        child: Switch.adaptive(
+                                          activeThumbColor:
+                                              theme.ornamentPrimary,
+                                          value: _attachAppLink,
+                                          onChanged: _sharing
+                                              ? null
+                                              : _setAttachAppLink,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
                         ),
@@ -2414,7 +2496,7 @@ class _DecoratedAyahShareCard extends StatelessWidget {
       secondaryTextColor: const Color(0xFFEAE1CE).withValues(alpha: 0.88),
       ornamentPrimary: const Color(0xFFE6C378),
       ornamentSecondary: const Color(0xFFA88948),
-      ornamentFill: Colors.black.withValues(alpha: 0.34),
+      ornamentFill: Colors.black.withValues(alpha: 0.48),
       ayahHighlightFill: const Color(0x38D4AF37),
       ayahHighlightBorder: const Color(0xFFE6C378),
       hudBackground: const Color(0xEE121212),
@@ -2511,15 +2593,53 @@ class _DecoratedAyahShareCard extends StatelessWidget {
 
     final List<Shadow>? textShadows = hasPhoto
         ? [
+            // Crisp 8-directional black outline/border so Quranic calligraphy
+            // stays razor-sharp even over bright photo backgrounds.
             Shadow(
-              color: Colors.black.withValues(alpha: 0.85),
-              blurRadius: 8,
-              offset: const Offset(0, 1.5),
+              color: Colors.black.withValues(alpha: 0.96),
+              blurRadius: 1.4,
+              offset: const Offset(-1.25, 0),
             ),
             Shadow(
-              color: Colors.black.withValues(alpha: 0.45),
-              blurRadius: 2,
-              offset: const Offset(0, 0.5),
+              color: Colors.black.withValues(alpha: 0.96),
+              blurRadius: 1.4,
+              offset: const Offset(1.25, 0),
+            ),
+            Shadow(
+              color: Colors.black.withValues(alpha: 0.96),
+              blurRadius: 1.4,
+              offset: const Offset(0, -1.25),
+            ),
+            Shadow(
+              color: Colors.black.withValues(alpha: 0.96),
+              blurRadius: 1.4,
+              offset: const Offset(0, 1.25),
+            ),
+            Shadow(
+              color: Colors.black.withValues(alpha: 0.90),
+              blurRadius: 1.6,
+              offset: const Offset(-0.95, -0.95),
+            ),
+            Shadow(
+              color: Colors.black.withValues(alpha: 0.90),
+              blurRadius: 1.6,
+              offset: const Offset(0.95, -0.95),
+            ),
+            Shadow(
+              color: Colors.black.withValues(alpha: 0.90),
+              blurRadius: 1.6,
+              offset: const Offset(-0.95, 0.95),
+            ),
+            Shadow(
+              color: Colors.black.withValues(alpha: 0.90),
+              blurRadius: 1.6,
+              offset: const Offset(0.95, 0.95),
+            ),
+            // Deep soft drop shadow for clean separation on bright areas
+            Shadow(
+              color: Colors.black.withValues(alpha: 0.90),
+              blurRadius: 10,
+              offset: const Offset(0, 2.0),
             ),
           ]
         : null;
@@ -2763,6 +2883,7 @@ class _DecoratedAyahShareCard extends StatelessWidget {
                           color: effTheme.glyphColor,
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
+                          shadows: textShadows,
                         ),
                       ),
                     ),
@@ -2841,6 +2962,7 @@ class _DecoratedAyahShareCard extends StatelessWidget {
                       color: effTheme.glyphColor,
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
+                      shadows: textShadows,
                     ),
                   ),
                   if (!hideAppReference) ...[
@@ -2852,6 +2974,7 @@ class _DecoratedAyahShareCard extends StatelessWidget {
                         color: effTheme.ornamentPrimary,
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
+                        shadows: textShadows,
                       ),
                     ),
                   ],

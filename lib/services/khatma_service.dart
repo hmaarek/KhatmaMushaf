@@ -275,59 +275,158 @@ class KhatmaService {
     return null;
   }
 
+  /// Converts [dt] into its logical reading day using a 3-hour midnight grace
+  /// period (a reading day runs 3:00 AM – 2:59 AM so late-night / Taraweeh /
+  /// Qiyam sittings crossing 12:00 AM are not split across two days, while
+  /// early summer Fajr from 3:00 AM onward starts the new day).
+  ///
+  /// When [preserveDatePickerMidnight] is true and [dt] is an exact date-only
+  /// midnight timestamp (`00:00:00.000`), its calendar date is preserved as-is
+  /// so backdated Khatma start dates never shift backward by a day.
+  static DateTime readingDayOf(
+    DateTime dt, {
+    bool preserveDatePickerMidnight = false,
+  }) {
+    if (preserveDatePickerMidnight &&
+        dt.hour == 0 &&
+        dt.minute == 0 &&
+        dt.second == 0 &&
+        dt.millisecond == 0 &&
+        dt.microsecond == 0) {
+      return DateTime(dt.year, dt.month, dt.day);
+    }
+    final shifted = dt.subtract(const Duration(hours: 3));
+    return DateTime(shifted.year, shifted.month, shifted.day);
+  }
+
   /// Generates a full statistical [KhatmaReport] for [khatma].
-  KhatmaReport generateReport(KhatmaRecord khatma) {
+  /// Pass [now] in tests for deterministic forecast evaluation.
+  KhatmaReport generateReport(KhatmaRecord khatma, {DateTime? now}) {
     final start = khatma.startedAt;
-    final now = DateTime.now();
+    final currentNow = now ?? DateTime.now();
     final end = khatma.isCompleted
-        ? (khatma.completedAt ?? (khatma.currentMark?.recordedAt ?? now))
-        : now;
+        ? (khatma.completedAt ?? (khatma.currentMark?.recordedAt ?? currentNow))
+        : currentNow;
     final rawDiff = end.difference(start);
     final exactDuration = rawDiff.isNegative ? Duration.zero : rawDiff;
 
     final exactDays = exactDuration.inSeconds / 86400.0;
 
-    final startDay = DateTime(start.year, start.month, start.day);
-    final endDay = DateTime(end.year, end.month, end.day);
-    final calendarDays = math.max(endDay.difference(startDay).inDays + 1, 1);
-
-    // Use calendarDays so the daily Juz rate stays steady throughout the day
-    // and matches the day count shown on the Khatma card and certificate.
-    final double rateDays = calendarDays.toDouble();
+    final startDay = readingDayOf(start, preserveDatePickerMidnight: true);
+    final endDay = readingDayOf(end);
+    final completedPastDays = math.max(endDay.difference(startDay).inDays, 0);
+    final calendarDays = completedPastDays + 1;
 
     final totalAyahsReached = khatma.isCompleted
         ? 6236
         : (khatma.currentMark?.ayahGlobalId ?? 0);
-    final totalPagesReached = khatma.isCompleted
-        ? 604
-        : (khatma.currentMark?.pageNumber ?? 0);
 
     final int lettersRead = DatabaseService.instance
         .getCumulativeLettersUpToAyah(totalAyahsReached);
     final int estimatedHasanat = lettersRead * 10;
 
-    // Fractional Juz read (0.0 .. 30.0) derived from page-based progressRatio (pages / 604)
-    final double fractionalJuzRead = khatma.isCompleted
-        ? 30.0
-        : (khatma.progressRatio * 30.0);
+    // Safeguard for mid-Mushaf imports started with Today's date (not backdated):
+    // measure daily pace from pages read since the initial imported page so
+    // starting at e.g. page 300 today doesn't credit 300 pages to Day 1.
+    final int initialPage =
+        (khatma.metadata['initial_page_number'] as num?)?.toInt() ?? 1;
+    double baselinePage = 0.0;
+    if (initialPage > 1 && khatma.logs.isNotEmpty) {
+      final oldestLogDay = readingDayOf(khatma.logs.last.recordedAt);
+      if (!startDay.isBefore(oldestLogDay)) {
+        baselinePage = initialPage >= 604 ? 603.5 : initialPage.toDouble();
+      }
+    }
 
-    final avgAyahs = totalAyahsReached / rateDays;
-    final avgPages = totalPagesReached / rateDays;
-    final avgJuz = fractionalJuzRead / rateDays;
-
+    final double avgAyahs;
+    final double avgPages;
+    final double avgJuz;
     int? estimatedRemainingDays;
     DateTime? estimatedCompletionDate;
+
     if (khatma.isCompleted) {
+      final double completedPagesCounted = math.max(604.0 - baselinePage, 0.0);
+      avgAyahs = totalAyahsReached / calendarDays;
+      avgPages = completedPagesCounted / calendarDays;
+      avgJuz = (avgPages / 604.0) * 30.0;
       estimatedRemainingDays = 0;
       estimatedCompletionDate = end;
-    } else if (avgJuz > 0.0) {
-      final remainingJuz = math.max(30.0 - fractionalJuzRead, 0.0);
-      estimatedRemainingDays = (remainingJuz / avgJuz).ceil();
-      estimatedCompletionDate = DateTime(
-        now.year,
-        now.month,
-        now.day,
-      ).add(Duration(days: estimatedRemainingDays));
+    } else {
+      final double effectiveCurrentPage = khatma.currentMark == null
+          ? 0.0
+          : (khatma.currentMark!.pageNumber >= 604
+                ? 603.5
+                : khatma.currentMark!.pageNumber.toDouble());
+      final double pagesReadTotal = math.max(
+        effectiveCurrentPage - baselinePage,
+        0.0,
+      );
+
+      // Find the latest recorded mark strictly before today's reading day.
+      double rawPageBeforeToday = 0.0;
+      int ayahsBeforeToday = 0;
+      if (completedPastDays > 0) {
+        for (final entry in khatma.logs) {
+          final entryDay = readingDayOf(entry.recordedAt);
+          if (entryDay.isBefore(endDay)) {
+            rawPageBeforeToday = entry.pageNumber >= 604
+                ? 603.5
+                : entry.pageNumber.toDouble();
+            ayahsBeforeToday = entry.ayahGlobalId;
+            break;
+          }
+        }
+      }
+      final double clampedPageBeforeToday = math.min(
+        rawPageBeforeToday,
+        effectiveCurrentPage,
+      );
+      final double pagesReadBeforeToday = math.max(
+        clampedPageBeforeToday - baselinePage,
+        0.0,
+      );
+
+      final double pastPagesPerDay = completedPastDays > 0
+          ? (pagesReadBeforeToday / completedPastDays)
+          : 0.0;
+      final double withTodayPagesPerDay = pagesReadTotal / calendarDays;
+
+      // Take the higher of completed-days pace vs. including-today pace while
+      // today is still in progress: prevents overnight / post-Fajr dips while
+      // immediately reflecting extra reading today and accurately reflecting
+      // skipped or lighter days once the reading day closes at 3:00 AM.
+      final bool useTodayRate = withTodayPagesPerDay >= pastPagesPerDay;
+      avgPages = useTodayRate ? withTodayPagesPerDay : pastPagesPerDay;
+      avgJuz = (avgPages / 604.0) * 30.0;
+      avgAyahs = useTodayRate
+          ? (totalAyahsReached / calendarDays)
+          : (completedPastDays > 0
+                ? (math.min(ayahsBeforeToday, totalAyahsReached) /
+                      completedPastDays)
+                : 0.0);
+
+      if (avgPages > 0.0) {
+        if (useTodayRate) {
+          final double remainingPages = math.max(
+            604.0 - effectiveCurrentPage,
+            0.0,
+          );
+          estimatedRemainingDays = (remainingPages / avgPages).ceil();
+        } else {
+          final double remainingAtStartOfToday = math.max(
+            604.0 - clampedPageBeforeToday,
+            0.0,
+          );
+          final double rawAfterToday =
+              (remainingAtStartOfToday / avgPages) - 1.0;
+          estimatedRemainingDays = rawAfterToday <= 0.0
+              ? 0
+              : rawAfterToday.ceil();
+        }
+        estimatedCompletionDate = endDay.add(
+          Duration(days: estimatedRemainingDays),
+        );
+      }
     }
 
     // Analyze usual time of day from all progress timestamps (and start timestamp if no logs)

@@ -21,6 +21,33 @@ import '../utils/arabic_utils.dart';
 /// Quran script style: Madinah Uthmani (15-line QPC) or Indo-Pak Nastaleeq.
 enum MushafScript { uthmani, indoPak }
 
+/// Font size presets inside Large-Font Accessibility Mode (for vision-impaired readers).
+enum LargeFontSizeLevel {
+  large(qcfFontSize: 38.0, textFontSize: 33.0),
+  extraLarge(qcfFontSize: 44.0, textFontSize: 38.0),
+  huge(qcfFontSize: 52.0, textFontSize: 45.0);
+
+  final double qcfFontSize;
+  final double textFontSize;
+
+  const LargeFontSizeLevel({
+    required this.qcfFontSize,
+    required this.textFontSize,
+  });
+
+  String get label => switch (this) {
+    LargeFontSizeLevel.large => tr('كبير', 'Large', 'بڑا'),
+    LargeFontSizeLevel.extraLarge => tr('كبير جداً', 'Extra Large', 'بہت بڑا'),
+    LargeFontSizeLevel.huge => tr('ضخم', 'Huge', 'انتہائی بڑا'),
+  };
+
+  String get wordsHint => switch (this) {
+    LargeFontSizeLevel.large => tr('٤–٥ كلمات', '4–5 words', '٤–٥ الفاظ'),
+    LargeFontSizeLevel.extraLarge => tr('٣–٤ كلمات', '3–4 words', '٣–٤ الفاظ'),
+    LargeFontSizeLevel.huge => tr('٢–٣ كلمات', '2–3 words', '٢–٣ الفاظ'),
+  };
+}
+
 /// Controls how pages are navigated in the Mushaf reader.
 enum MushafScrollMode {
   sideFlip(icon: Icons.swipe_rounded),
@@ -201,6 +228,8 @@ class MushafController extends ChangeNotifier {
   static const String _prefOrnateTabletBorder = 'mushaf_ornate_tablet_border';
   static const String _prefSelectedActiveKhatmaId =
       'mushaf_selected_active_khatma_id';
+  static const String _prefLargeFontMode = 'mushaf_large_font_mode';
+  static const String _prefLargeFontSizeLevel = 'mushaf_large_font_size_level';
 
   /// Selectable highlight colors for saved (bookmarked) ayahs.
   static const List<({Color color, String ar, String en})>
@@ -261,8 +290,14 @@ class MushafController extends ChangeNotifier {
   int _alKahfReminderMinute = 30;
   bool _twoPageSpreadOnLargeScreens = true;
   bool _ornateTabletBorderEnabled = true;
+  bool _largeFontMode = false;
+  LargeFontSizeLevel _largeFontSizeLevel = LargeFontSizeLevel.extraLarge;
   int? _selectedActiveKhatmaId;
   ({int page, int surahId})? _pendingDeepLinkSurah;
+
+  /// Registered by the reader screen while Large-Font Accessibility Mode
+  /// is active, so [goToPage] jumps straight to the target page.
+  void Function(int page)? largeFontJumpHandler;
 
   /// Registered by the reader screen while the continuous vertical-scroll
   /// list is active, so [goToPage] can scroll it to a target page.
@@ -307,6 +342,8 @@ class MushafController extends ChangeNotifier {
   int get alKahfReminderMinute => _alKahfReminderMinute;
   bool get twoPageSpreadOnLargeScreens => _twoPageSpreadOnLargeScreens;
   bool get ornateTabletBorderEnabled => _ornateTabletBorderEnabled;
+  bool get largeFontMode => _largeFontMode;
+  LargeFontSizeLevel get largeFontSizeLevel => _largeFontSizeLevel;
 
   /// Consumes any cold-launch notification deep-link target (Surah Al-Mulk / Al-Kahf).
   ({int page, int surahId})? consumePendingDeepLinkSurah() {
@@ -600,6 +637,12 @@ class MushafController extends ChangeNotifier {
         _prefs?.getBool(_prefTwoPageSpread) ?? true;
     _ornateTabletBorderEnabled =
         _prefs?.getBool(_prefOrnateTabletBorder) ?? true;
+    _largeFontMode = _prefs?.getBool(_prefLargeFontMode) ?? false;
+    final savedLargeSizeIdx =
+        (_prefs?.getInt(_prefLargeFontSizeLevel) ??
+                LargeFontSizeLevel.extraLarge.index)
+            .clamp(0, LargeFontSizeLevel.values.length - 1);
+    _largeFontSizeLevel = LargeFontSizeLevel.values[savedLargeSizeIdx];
     _selectedActiveKhatmaId = _prefs?.getInt(_prefSelectedActiveKhatmaId);
     _appLaunchCount = (_prefs?.getInt(_prefAppLaunchCount) ?? 0) + 1;
     unawaited(_prefs?.setInt(_prefAppLaunchCount, _appLaunchCount));
@@ -806,6 +849,28 @@ class MushafController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Toggles Large-Font Accessibility Mode (very big 3–4 word/line view with
+  /// light-blue shaded ayah blocks and clean double-line page dividers).
+  void setLargeFontMode(bool value) {
+    if (_largeFontMode == value) return;
+    _largeFontMode = value;
+    _prefs?.setBool(_prefLargeFontMode, value);
+    if (!value) {
+      // Recreate PageController at the current page so normal view opens seamlessly.
+      final old = _pageController;
+      _pageController = PageController(initialPage: _currentPage - 1);
+      WidgetsBinding.instance.addPostFrameCallback((_) => old?.dispose());
+    }
+    notifyListeners();
+  }
+
+  void setLargeFontSizeLevel(LargeFontSizeLevel level) {
+    if (_largeFontSizeLevel == level) return;
+    _largeFontSizeLevel = level;
+    _prefs?.setInt(_prefLargeFontSizeLevel, level.index);
+    notifyListeners();
+  }
+
   void markOnboardingCompleted() {
     if (_hasCompletedOnboarding) return;
     _hasCompletedOnboarding = true;
@@ -917,7 +982,9 @@ class MushafController extends ChangeNotifier {
     }
     _prefs?.setInt(_prefLastReadPage, _currentPage);
 
-    if (spreadJumpHandler != null) {
+    if (_largeFontMode && largeFontJumpHandler != null) {
+      largeFontJumpHandler!.call(clamped);
+    } else if (spreadJumpHandler != null) {
       final companion = clamped.isOdd ? clamped + 1 : clamped - 1;
       if (companion >= 1 && companion <= 604) {
         unawaited(loadPageAndFont(companion));

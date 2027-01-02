@@ -946,18 +946,38 @@ class _KhatmaSheetState extends State<KhatmaSheet>
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      liveReport.averageJuzPerDay > 0
-                          ? tr(
-                              '${ArabicUtils.toArabicDigits(liveReport.averageJuzPerDay.toStringAsFixed(2))} جزء / يوم',
-                              '${liveReport.averageJuzPerDay.toStringAsFixed(2)} Juz / day',
-                              '${ArabicUtils.toArabicDigits(liveReport.averageJuzPerDay.toStringAsFixed(2))} پارے / دن',
-                            )
-                          : tr('—', '—', '—'),
-                      style: TextStyle(
-                        color: theme.ornamentPrimary,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w900,
+                    Flexible(
+                      child: Text(
+                        liveReport.averageJuzPerDay > 0
+                            ? () {
+                                final pagesStr =
+                                    (liveReport.averagePagesPerDay -
+                                                liveReport.averagePagesPerDay
+                                                    .round())
+                                            .abs() <
+                                        0.05
+                                    ? liveReport.averagePagesPerDay
+                                          .round()
+                                          .toString()
+                                    : liveReport.averagePagesPerDay
+                                          .toStringAsFixed(1);
+                                final juzStr = liveReport.averageJuzPerDay
+                                    .toStringAsFixed(2);
+                                return tr(
+                                  '${ArabicUtils.toArabicDigits(juzStr)} جزء • ${ArabicUtils.toArabicDigits(pagesStr)} ص / يوم',
+                                  '$juzStr Juz • $pagesStr p / day',
+                                  '${ArabicUtils.toArabicDigits(juzStr)} پارے • ${ArabicUtils.toArabicDigits(pagesStr)} ص / دن',
+                                );
+                              }()
+                            : tr('—', '—', '—'),
+                        textAlign: TextAlign.end,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: theme.ornamentPrimary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w900,
+                        ),
                       ),
                     ),
                   ],

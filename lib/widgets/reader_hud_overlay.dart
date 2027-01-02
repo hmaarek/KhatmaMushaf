@@ -254,6 +254,9 @@ class _ReaderHudOverlayState extends State<ReaderHudOverlay> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        // Quick Large-Font Accessibility Mode toggle + size stepper
+                        _buildLargeFontQuickRow(theme),
+                        const SizedBox(height: 8),
                         // 3 Reading Themes selector row
                         _buildThemeSelectorRow(theme),
                         const SizedBox(height: 10),
@@ -500,6 +503,103 @@ class _ReaderHudOverlayState extends State<ReaderHudOverlay> {
     MushafThemeType.amoledDark => tr(t.arabicLabel, 'AMOLED dark'),
   };
 
+  Widget _buildLargeFontQuickRow(MushafThemeData activeTheme) {
+    final isEnabled = widget.controller.largeFontMode;
+    final currentLevel = widget.controller.largeFontSizeLevel;
+    final levels = LargeFontSizeLevel.values;
+    final levelIdx = currentLevel.index;
+
+    return Directionality(
+      textDirection: L10n.dir,
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => widget.controller.setLargeFontMode(!isEnabled),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: isEnabled
+                      ? const Color(0xFF1D6E9E).withValues(alpha: 0.28)
+                      : activeTheme.hudSurface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: isEnabled
+                        ? const Color(0xFF78C3F5)
+                        : activeTheme.hudText.withValues(alpha: 0.16),
+                    width: isEnabled ? 1.4 : 1.0,
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.accessibility_new_rounded,
+                      size: 17,
+                      color: isEnabled
+                          ? const Color(0xFF78C3F5)
+                          : activeTheme.ornamentSecondary,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        isEnabled
+                            ? tr(
+                                'وضع الخط الكبير: ${currentLevel.label} (${currentLevel.wordsHint})',
+                                'Large Font: ${currentLevel.label} (${currentLevel.wordsHint})',
+                                'بڑا خط: ${currentLevel.label} (${currentLevel.wordsHint})',
+                              )
+                            : tr(
+                                'وضع الخط الكبير لضعاف البصر',
+                                'Large-Font Accessibility Mode',
+                                'کمزور بصارت کے لیے بڑا خط',
+                              ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: activeTheme.hudText,
+                          fontSize: 12,
+                          fontWeight: isEnabled
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (isEnabled) ...[
+            const SizedBox(width: 6),
+            _HudSizeChip(
+              label: 'A−',
+              enabled: levelIdx > 0,
+              theme: activeTheme,
+              onTap: () => widget.controller.setLargeFontSizeLevel(
+                levels[levelIdx - 1],
+              ),
+            ),
+            const SizedBox(width: 5),
+            _HudSizeChip(
+              label: 'A+',
+              enabled: levelIdx < levels.length - 1,
+              theme: activeTheme,
+              onTap: () => widget.controller.setLargeFontSizeLevel(
+                levels[levelIdx + 1],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildThemeSelectorRow(MushafThemeData activeTheme) {
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -571,6 +671,51 @@ class _ReaderHudOverlayState extends State<ReaderHudOverlay> {
               );
             })
             .toList(growable: false),
+      ),
+    );
+  }
+}
+
+class _HudSizeChip extends StatelessWidget {
+  final String label;
+  final bool enabled;
+  final MushafThemeData theme;
+  final VoidCallback onTap;
+
+  const _HudSizeChip({
+    required this.label,
+    required this.enabled,
+    required this.theme,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: enabled ? onTap : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: theme.hudSurface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: enabled
+                ? const Color(0xFF78C3F5).withValues(alpha: 0.75)
+                : theme.hudText.withValues(alpha: 0.12),
+            width: 1.2,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: enabled
+                ? theme.hudText
+                : theme.hudText.withValues(alpha: 0.35),
+            fontSize: 12.5,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
       ),
     );
   }

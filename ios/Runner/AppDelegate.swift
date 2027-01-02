@@ -388,15 +388,23 @@ import UserNotifications
         result(false)
         return
       }
+      let caption = (args["caption"] as? String)?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
       let fileUrl = URL(fileURLWithPath: path)
       DispatchQueue.main.async { [weak self] in
+        var items: [Any] = []
         if let image = UIImage(contentsOfFile: path) {
-          self?.presentShareSheet(items: [image], result: result)
+          items.append(image)
         } else if FileManager.default.fileExists(atPath: path) {
-          self?.presentShareSheet(items: [fileUrl], result: result)
+          items.append(fileUrl)
         } else {
           result(false)
+          return
         }
+        if let caption = caption, !caption.isEmpty {
+          items.append(caption)
+        }
+        self?.presentShareSheet(items: items, result: result)
       }
 
     case "createAndShareRecitationVideo":
@@ -407,11 +415,14 @@ import UserNotifications
         result(false)
         return
       }
+      let caption = (args["caption"] as? String)?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
       self.videoGenerationCancelled = false
       DispatchQueue.global(qos: .userInitiated).async { [weak self] in
         self?.buildAndShareRecitationVideo(
           imagePath: imagePath,
           audioPaths: audioPaths,
+          caption: caption,
           result: result
         )
       }
@@ -460,6 +471,7 @@ import UserNotifications
   private func buildAndShareRecitationVideo(
     imagePath: String,
     audioPaths: [String],
+    caption: String?,
     result: @escaping FlutterResult
   ) {
     guard let uiImage = UIImage(contentsOfFile: imagePath),
@@ -748,7 +760,11 @@ import UserNotifications
 
     self.reportVideoProgress(1.0)
     DispatchQueue.main.async { [weak self] in
-      self?.presentShareSheet(items: [finalMp4Url], result: result)
+      var items: [Any] = [finalMp4Url]
+      if let caption = caption, !caption.isEmpty {
+        items.append(caption)
+      }
+      self?.presentShareSheet(items: items, result: result)
     }
   }
 

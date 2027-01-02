@@ -11,6 +11,7 @@ import '../services/quran_audio_service.dart';
 import '../state/mushaf_controller.dart';
 import '../theme/mushaf_theme.dart';
 import '../utils/mushaf_layout_utils.dart';
+import '../widgets/large_font_mushaf_reader.dart';
 import '../widgets/mushaf_page_widget.dart';
 import '../widgets/reader_hud_overlay.dart';
 import '../widgets/surah_header_banner.dart';
@@ -382,6 +383,27 @@ class _ReaderScreenState extends State<ReaderScreen>
                 SafeArea(
                   child: LayoutBuilder(
                     builder: (context, viewportConstraints) {
+                      if (widget.controller.largeFontMode) {
+                        return LargeFontMushafReader(
+                          controller: widget.controller,
+                          onCenterTap: widget.controller.toggleHud,
+                          onWordTap: (word) =>
+                              _handleWordSingleTap(context, word),
+                          onVerseMarkerTap: (word) =>
+                              _handleVerseMarkerTap(word),
+                          onKhatmaBadgeTap: (matches) =>
+                              _handleKhatmaBadgeTap(context, matches),
+                          onAyahLongPress: (verseKey, tappedWord) =>
+                              _showAyahActionSheet(
+                                context,
+                                verseKey,
+                                tappedWord: tappedWord,
+                              ),
+                          onCompleteKhatmaTap: () =>
+                              _handleCompleteKhatmaFromLastPage(context),
+                        );
+                      }
+
                       final layout = MushafViewportLayout.resolve(
                         context,
                         viewportConstraints,
@@ -1953,14 +1975,21 @@ class _ReaderScreenState extends State<ReaderScreen>
     final ayah = await widget.controller.getAyahRecord(verseKey);
     if (!context.mounted || ayah == null) return;
 
+    Color selectedHighlightColor =
+        widget.controller.isAyahBookmarked(ayah.verseKey)
+        ? widget.controller.highlightColorForAyah(ayah.verseKey)
+        : widget.controller.savedAyahHighlightColor;
+
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (sheetCtx) {
-        return ListenableBuilder(
-          listenable: widget.controller,
-          builder: (context, _) {
+        return StatefulBuilder(
+          builder: (sheetCtx, setSheetState) {
+            return ListenableBuilder(
+              listenable: widget.controller,
+              builder: (context, _) {
             final theme = widget.controller.theme;
             final audio = widget.controller.audioService;
             final isBookmarked = widget.controller.isAyahBookmarked(
@@ -2892,25 +2921,19 @@ class _ReaderScreenState extends State<ReaderScreen>
                       ),
                       const SizedBox(height: 10),
 
-                      // Ayah Highlight Color Picker (one-tap highlight or recolor)
+                      // Ayah Highlight Color Picker (select color, then press Save Ayah to apply)
                       Builder(
                         builder: (context) {
-                          final activeHighlightColor = isBookmarked
-                              ? widget.controller.highlightColorForAyah(
-                                  ayah.verseKey,
-                                )
-                              : widget.controller.savedAyahHighlightColor;
+                          final activeHighlightColor = selectedHighlightColor;
                           return Container(
                             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                             decoration: BoxDecoration(
                               color: theme.ornamentFill,
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
-                                color: isBookmarked
-                                    ? activeHighlightColor.withValues(
-                                        alpha: 0.70,
-                                      )
-                                    : theme.pageInnerBorder,
+                                color: activeHighlightColor.withValues(
+                                  alpha: isBookmarked ? 0.70 : 0.45,
+                                ),
                                 width: isBookmarked ? 1.4 : 1.0,
                               ),
                             ),
@@ -2996,13 +3019,12 @@ class _ReaderScreenState extends State<ReaderScreen>
                                           borderRadius: BorderRadius.circular(
                                             999,
                                           ),
-                                          onTap: () async {
+                                          onTap: () {
                                             HapticFeedback.selectionClick();
-                                            await widget.controller
-                                                .saveOrUpdateAyahHighlight(
-                                                  ayah,
-                                                  item.color,
-                                                );
+                                            setSheetState(() {
+                                              selectedHighlightColor =
+                                                  item.color;
+                                            });
                                           },
                                           child: AnimatedContainer(
                                             duration: const Duration(
@@ -3055,83 +3077,147 @@ class _ReaderScreenState extends State<ReaderScreen>
                       Row(
                         children: [
                           Expanded(
-                            child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: isBookmarked
+                            child: Builder(
+                              builder: (_) {
+                                final savedColor = isBookmarked
                                     ? widget.controller.highlightColorForAyah(
                                         ayah.verseKey,
                                       )
-                                    : theme.glyphColor,
-                                side: BorderSide(
-                                  color: isBookmarked
-                                      ? widget.controller.highlightColorForAyah(
-                                          ayah.verseKey,
-                                        )
-                                      : theme.ornamentPrimary,
-                                  width: 1.3,
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 12,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                              ),
-                              onPressed: () async {
-                                final added = await widget.controller
-                                    .toggleAyahBookmark(ayah);
-                                if (!sheetCtx.mounted) return;
-                                Navigator.of(sheetCtx).pop();
-                                if (!context.mounted) return;
-                                ScaffoldMessenger.of(context)
-                                  ..hideCurrentSnackBar()
-                                  ..showSnackBar(
-                                    SnackBar(
-                                      duration: const Duration(
-                                        milliseconds: 1400,
-                                      ),
-                                      behavior: SnackBarBehavior.floating,
-                                      backgroundColor: theme.hudSurface,
-                                      content: Directionality(
-                                        textDirection: L10n.dir,
-                                        child: Text(
-                                          added
-                                              ? tr(
-                                                  tr(
-                                                    'تم حفظ الآية في العلامات المرجعية',
-                                                    'Ayah bookmarked',
-                                                  ),
-                                                  'Ayah saved to bookmarks',
-                                                )
-                                              : tr(
-                                                  tr(
-                                                    'تم إزالة الآية من العلامات المرجعية',
-                                                    'Ayah removed from bookmarks',
-                                                  ),
-                                                  'Ayah removed from bookmarks',
-                                                ),
-                                          style: TextStyle(
-                                            color: theme.hudText,
-                                          ),
-                                        ),
-                                      ),
+                                    : null;
+                                final hasNewColor =
+                                    isBookmarked &&
+                                    savedColor != null &&
+                                    savedColor.toARGB32() !=
+                                        selectedHighlightColor.toARGB32();
+                                final shouldSaveOrUpdate =
+                                    !isBookmarked || hasNewColor;
+                                return OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: shouldSaveOrUpdate
+                                        ? selectedHighlightColor
+                                        : theme.bookmarkRibbon,
+                                    backgroundColor: shouldSaveOrUpdate
+                                        ? selectedHighlightColor.withValues(
+                                            alpha: 0.10,
+                                          )
+                                        : null,
+                                    side: BorderSide(
+                                      color: shouldSaveOrUpdate
+                                          ? selectedHighlightColor
+                                          : theme.bookmarkRibbon,
+                                      width: 1.4,
                                     ),
-                                  );
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 12,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                  onPressed: () async {
+                                    if (shouldSaveOrUpdate) {
+                                      await widget.controller
+                                          .saveOrUpdateAyahHighlight(
+                                            ayah,
+                                            selectedHighlightColor,
+                                          );
+                                      if (!sheetCtx.mounted) return;
+                                      Navigator.of(sheetCtx).pop();
+                                      if (!context.mounted) return;
+                                      ScaffoldMessenger.of(context)
+                                        ..hideCurrentSnackBar()
+                                        ..showSnackBar(
+                                          SnackBar(
+                                            duration: const Duration(
+                                              milliseconds: 1400,
+                                            ),
+                                            behavior: SnackBarBehavior.floating,
+                                            backgroundColor: theme.hudSurface,
+                                            content: Directionality(
+                                              textDirection: L10n.dir,
+                                              child: Text(
+                                                hasNewColor
+                                                    ? tr(
+                                                        'تم تحديث لون الآية وحفظها',
+                                                        'Ayah highlight color updated',
+                                                        'آیت کا رنگ اپ ڈیٹ اور محفوظ ہو گیا',
+                                                      )
+                                                    : tr(
+                                                        'تم تلوين الآية وحفظها في العلامات المرجعية',
+                                                        'Ayah highlighted and saved to bookmarks',
+                                                        'آیت کو رنگ دے کر بک مارکس میں محفوظ کر دیا گیا',
+                                                      ),
+                                                style: TextStyle(
+                                                  color: theme.hudText,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                    } else {
+                                      await widget.controller
+                                          .toggleAyahBookmark(ayah);
+                                      if (!sheetCtx.mounted) return;
+                                      Navigator.of(sheetCtx).pop();
+                                      if (!context.mounted) return;
+                                      ScaffoldMessenger.of(context)
+                                        ..hideCurrentSnackBar()
+                                        ..showSnackBar(
+                                          SnackBar(
+                                            duration: const Duration(
+                                              milliseconds: 1400,
+                                            ),
+                                            behavior: SnackBarBehavior.floating,
+                                            backgroundColor: theme.hudSurface,
+                                            content: Directionality(
+                                              textDirection: L10n.dir,
+                                              child: Text(
+                                                tr(
+                                                  'تم إزالة الآية من العلامات المرجعية',
+                                                  'Ayah removed from bookmarks',
+                                                  'آیت بک مارکس سے ہٹا دی گئی',
+                                                ),
+                                                style: TextStyle(
+                                                  color: theme.hudText,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                    }
+                                  },
+                                  icon: Icon(
+                                    hasNewColor
+                                        ? Icons.check_circle_outline_rounded
+                                        : isBookmarked
+                                        ? Icons.bookmark_remove_outlined
+                                        : Icons.bookmark_add_outlined,
+                                    size: 20,
+                                  ),
+                                  label: Text(
+                                    hasNewColor
+                                        ? tr(
+                                            'حفظ اللون',
+                                            'Save Color',
+                                            'رنگ محفوظ کریں',
+                                          )
+                                        : isBookmarked
+                                        ? tr(
+                                            'إزالة الحفظ',
+                                            'Remove Save',
+                                            'محفوظ ہٹائیں',
+                                          )
+                                        : tr(
+                                            'حفظ الآية',
+                                            'Save Ayah',
+                                            'آیت محفوظ کریں',
+                                          ),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                );
                               },
-                              icon: Icon(
-                                isBookmarked
-                                    ? Icons.bookmark_rounded
-                                    : Icons.bookmark_add_outlined,
-                                size: 20,
-                              ),
-                              label: Text(
-                                isBookmarked
-                                    ? tr('محفوظة', 'Saved')
-                                    : tr('حفظ الآية', 'Save ayah'),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -3192,13 +3278,15 @@ class _ReaderScreenState extends State<ReaderScreen>
                           ),
                         ],
                       ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-            ),
             );
+          },
+        );
           },
         );
       },
